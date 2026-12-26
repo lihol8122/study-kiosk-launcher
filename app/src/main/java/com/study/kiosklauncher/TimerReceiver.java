@@ -6,7 +6,9 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioManager;
 import android.os.Build;
+import android.view.KeyEvent;
 import android.widget.Toast;
 
 public class TimerReceiver extends BroadcastReceiver {
@@ -41,6 +43,12 @@ public class TimerReceiver extends BroadcastReceiver {
                     : label + " 1회 연속 사용 시간이 종료되었습니다.";
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show();
 
+            // Stop background audio playback if this app had background audio counting enabled
+            if (pkg != null && km.isBgAudioCountEnabled(pkg)) {
+                stopAudioPlayback(context);
+                km.forceStopAppIfOwner(pkg);
+            }
+
             // Return immediately to Study Kiosk Launcher
             Intent home = new Intent(context, MainActivity.class);
             home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -58,6 +66,20 @@ public class TimerReceiver extends BroadcastReceiver {
                 } catch (Exception ignored) {
                 }
             }
+        }
+    }
+
+    private void stopAudioPlayback(Context context) {
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0));
+            am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0));
+            am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP, 0));
+            am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_STOP, 0));
+            am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        } catch (Exception ignored) {
         }
     }
 

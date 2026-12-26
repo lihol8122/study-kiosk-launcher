@@ -129,6 +129,14 @@ public class KioskManager {
         prefs.edit().putInt("session_limit_min_" + pkg, Math.max(0, minutes)).apply();
     }
 
+    public boolean isBgAudioCountEnabled(String pkg) {
+        return prefs.getBoolean("bg_audio_" + pkg, false);
+    }
+
+    public void setBgAudioCountEnabled(String pkg, boolean enabled) {
+        prefs.edit().putBoolean("bg_audio_" + pkg, enabled).apply();
+    }
+
     public long getEffectiveLaunchMs(String pkg) {
         int dailyMin = getAppLimitMinutes(pkg);
         int sessionMin = getSessionLimitMinutes(pkg);
@@ -240,6 +248,15 @@ public class KioskManager {
         }
     }
 
+    public void forceStopAppIfOwner(String pkg) {
+        if (!isDeviceOwner() || pkg == null || pkg.equals(context.getPackageName())) return;
+        try {
+            dpm.setApplicationHidden(adminComponent, pkg, true);
+            dpm.setApplicationHidden(adminComponent, pkg, false);
+        } catch (Exception ignored) {
+        }
+    }
+
     public void enableKioskMode(Activity activity) {
         setKioskEnabledPref(true);
         if (!isDeviceOwner()) {
@@ -255,7 +272,8 @@ public class KioskManager {
 
             dpm.setStatusBarDisabled(adminComponent, true);
             try {
-                dpm.setKeyguardDisabled(adminComponent, true);
+                // Follow the device's original AOD and lockscreen settings
+                dpm.setKeyguardDisabled(adminComponent, false);
             } catch (Exception ignored) {
             }
 

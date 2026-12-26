@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -92,8 +93,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        TimerReceiver.cancelTimers(this);
-        kioskManager.stopTimedSessionAndDeduct();
+        String activePkg = kioskManager.getActiveTimedPkg();
+        if (activePkg != null && kioskManager.isBgAudioCountEnabled(activePkg) && isMusicPlaying()) {
+            // Keep background music countdown active while on launcher
+        } else {
+            TimerReceiver.cancelTimers(this);
+            kioskManager.stopTimedSessionAndDeduct();
+        }
 
         if (kioskManager.isDeviceOwner() && kioskManager.isKioskEnabledPref()) {
             kioskManager.enableKioskMode(this);
@@ -103,6 +109,15 @@ public class MainActivity extends Activity {
         updateClock();
         clockHandler.removeCallbacks(clockRunnable);
         clockHandler.postDelayed(clockRunnable, 15000);
+    }
+
+    private boolean isMusicPlaying() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            return am != null && am.isMusicActive();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override
@@ -558,6 +573,7 @@ public class MainActivity extends Activity {
     private void showAppTimerConfigDialog(final AppEntry app) {
         final int dailyLimit = kioskManager.getAppLimitMinutes(app.packageName);
         final int sessionLimit = kioskManager.getSessionLimitMinutes(app.packageName);
+        final boolean bgAudio = kioskManager.isBgAudioCountEnabled(app.packageName);
         final List<String> opts = new ArrayList<>();
         if (dailyLimit > 0) {
             opts.add("➕ 일일 총 시간 +5분 연장");
@@ -567,6 +583,7 @@ public class MainActivity extends Activity {
         }
         opts.add("⏳ 1회 연속 사용 시간 설정 (현재: " + (sessionLimit > 0 ? sessionLimit + "분" : "무제한") + ")");
         opts.add("📅 일일 총 사용 시간 설정 (현재: " + (dailyLimit > 0 ? dailyLimit + "분" : "무제한") + ")");
+        opts.add(bgAudio ? "🎵 백그라운드 재생 카운트: 켜짐 (음악앱용)" : "🎵 백그라운드 재생 카운트: 꺼짐 (눌러서 켜기)");
 
         String title = app.label + (dailyLimit > 0
                 ? " (남음: " + formatRemaining(kioskManager.getRemainingMs(app.packageName)) + ")"
@@ -592,6 +609,8 @@ public class MainActivity extends Activity {
                         } else if (choice.startsWith("📅")) {
                             showMinutesPickerDialog(app, false);
                             return;
+                        } else if (choice.startsWith("🎵")) {
+                            kioskManager.setBgAudioCountEnabled(app.packageName, !bgAudio);
                         }
                         kioskManager.updateLockTaskWhitelist();
                         loadAllowedApps();
