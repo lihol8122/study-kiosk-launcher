@@ -1,7 +1,10 @@
 package com.study.kiosklauncher;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.BatteryManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -34,16 +37,17 @@ public class CloudSyncManager {
     }
 
     public interface SyncListener {
-        void onSyncSuccess(boolean kioskLocked, boolean linkBlocked, String commandNote);
+        void onSyncSuccess(boolean kioskLocked, boolean linkBlocked, String commandNote, String forceHomePkg);
         void onSyncError(String message);
     }
 
+    private final Context appContext;
     private final SharedPreferences prefs;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     public CloudSyncManager(Context context) {
-        this.prefs = context.getApplicationContext()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.appContext = context.getApplicationContext();
+        this.prefs = this.appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     public String getServerUrl() {
@@ -81,7 +85,23 @@ public class CloudSyncManager {
                 .apply();
     }
 
-    public void syncNow(final List<AppSyncItem> installedApps, final KioskManager km, final SyncListener listener) {
+    private int readBatteryPct() {
+        try {
+            IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            Intent batteryStatus = appContext.registerReceiver(null, ifilter);
+            if (batteryStatus == null) return -1;
+            int level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+            if (level >= 0 && scale > 0) {
+                return Math.round((level * 100f) / scale);
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    public void syncNow(final List<AppSyncItem> installedApps, final String currentAppLabel,
+                        final KioskManager km, final SyncListener listener) {
         if (!isConfigured()) {
             if (listener != null) listener.onSyncError("원격 기기 정보가 설정되지 않았습니다.");
             return;
@@ -105,6 +125,7 @@ public class CloudSyncManager {
                         obj.put("bgAudio", km.isBgAudioCountEnabled(item.packageName));
                         long remMs = dailyMin > 0 ? km.getRemainingMs(item.packageName) : -1L;
                         obj.put("remainingSec", remMs >= 0 ? (int) (remMs / 1000L) : -1);
+                        obj.put("usedSec", km.getUsedSecToday(item.packageName));
                         appsArr.put(obj);
                     }
 
@@ -113,6 +134,8 @@ public class CloudSyncManager {
                     payload.put("deviceId", getDeviceId());
                     payload.put("pairingCode", getPairingCode());
                     payload.put("appliedNonce", lastNonce);
+                    payload.put("batteryPct", readBatteryPct());
+                    payload.put("currentApp", currentAppLabel == null ? "" : currentAppLabel);
                     payload.put("installedApps", appsArr);
 
                     URL url = new URL(getServerUrl() + "/api/device/sync");
@@ -145,7 +168,6 @@ public class CloudSyncManager {
                         return;
                     }
 
-                    // Apply remote app whitelist & time limits
                     JSONArray remoteApps = res.optJSONArray("apps");
                     if (remoteApps != null && remoteApps.length() > 0) {
                         Set<String> nextAllowed = new HashSet<>();
@@ -174,10 +196,16 @@ public class CloudSyncManager {
                         km.setAllowedPackages(nextAllowed);
                     }
 
-                    // Apply one-shot remote command if nonce is newer
+                    // Sync bedtime schedule
+                    km.setBedtimeConfig(
+                            res.optBoolean("bedtimeEnabled", false),
+                            res.optString("bedtimeStart", "23:00"),
+                            res.optString("bedtimeEnd", "07:00"));
+
                     long serverNonce = res.optLong("commandNonce", 0L);
                     String cmd = res.optString("pendingCommand", "");
                     String commandNote = "";
+                    String forceHome = null;
                     if (serverNonce > lastNonce && !cmd.isEmpty()) {
                         if (cmd.startsWith("extend:")) {
                             String[] parts = cmd.split(":");
@@ -192,6 +220,17 @@ public class CloudSyncManager {
                                 km.resetAppTimeToday(parts[1]);
                                 commandNote = "사용 시간 초기화됨";
                             }
+                        } else if (cmd.startsWith("toast:")) {
+                            commandNote = cmd.substring("toast:".length());
+                        } else if (cmd.equals("home")) {
+                            forceHome = "home";
+                            commandNote = "원격 명령으로 런처로 복귀했습니다.";
+                        } else if (cmd.startsWith("setpin:")) {
+                            String newPin = cmd.substring("setpin:".length()).trim();
+                            if (newPin.length() >= 4) {
+                                km.setPin(newPin);
+                                commandNote = "관리자 PIN이 원격으로 변경되었습니다.";
+                            }
                         }
                         prefs.edit().putLong(KEY_LAST_NONCE, serverNonce).apply();
                     }
@@ -201,7 +240,7 @@ public class CloudSyncManager {
                     km.setLinkBlockingEnabled(linkBlocked);
 
                     if (listener != null) {
-                        listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote);
+                        listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote, forceHome);
                     }
                 } catch (Exception e) {
                     if (listener != null) {

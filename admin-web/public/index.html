@@ -15,7 +15,6 @@
       --accent: #3b82f6;
       --green: #10b981;
       --red: #ef4444;
-      --amber: #f59e0b;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -37,7 +36,7 @@
       z-index: 10;
     }
     header h1 { font-size: 18px; font-weight: 700; }
-    .container { max-width: 760px; margin: 0 auto; padding: 16px; }
+    .container { max-width: 780px; margin: 0 auto; padding: 16px; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -51,12 +50,11 @@
       color: #fff;
       border: none;
       border-radius: 10px;
-      padding: 9px 14px;
+      padding: 8px 13px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
     }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--text); }
     .btn-green { background: var(--green); color: #052e16; }
     .btn-red { background: var(--red); color: #fff; }
@@ -78,11 +76,11 @@
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 10px 12px;
+      padding: 9px 11px;
       font-size: 14px;
       outline: none;
     }
-    .input-sm { padding: 6px 8px; font-size: 13px; width: 72px; text-align: center; }
+    .input-sm { padding: 5px 8px; font-size: 13px; width: 68px; text-align: center; }
     .app-item {
       border-top: 1px solid var(--border);
       padding: 12px 0;
@@ -100,6 +98,13 @@
       margin-top: 10px;
       font-size: 13px;
       line-height: 1.6;
+    }
+    .sub-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 10px;
     }
     .code {
       font-family: monospace;
@@ -134,12 +139,11 @@
   <div class="container">
     <div id="errorBanner" class="alert hidden"></div>
 
-    <!-- Landing / Sign-in prompt -->
     <div id="guestCard" class="card">
       <h2 style="font-size:17px; margin-bottom:8px;">관리자 로그인</h2>
       <p class="muted" style="font-size:14px; line-height:1.6; margin-bottom:14px;">
         내 폰이나 PC에서 Google 계정으로 로그인하면 연결된 학습 기기(갤럭시 S8)의
-        완전 잠금, 허용 앱, 사용 시간 제한 및 연장을 실시간으로 제어할 수 있습니다.
+        완전 잠금, 허용 앱, 사용 시간 제한·연장, 원격 메시지, 취침 잠금을 실시간으로 제어할 수 있습니다.
       </p>
       <button id="btnHeroSignIn" class="btn">Sign in with Google</button>
       <div id="iframeFallback" class="hidden" style="margin-top:12px;">
@@ -149,7 +153,6 @@
       </div>
     </div>
 
-    <!-- Authenticated Dashboard -->
     <div id="dashboard" class="hidden">
       <div class="card">
         <div class="row">
@@ -188,9 +191,7 @@
       errorBanner.textContent = msg;
       errorBanner.classList.remove('hidden');
     }
-    function clearError() {
-      errorBanner.classList.add('hidden');
-    }
+    function clearError() { errorBanner.classList.add('hidden'); }
 
     const cfgRes = await fetch('/api/config');
     const firebaseConfig = await cfgRes.json();
@@ -227,10 +228,7 @@
     const iframeFallback = document.getElementById('iframeFallback');
     const openBrowserLink = document.getElementById('openBrowserLink');
     openBrowserLink.href = standaloneUrl.toString();
-
-    if (window.self !== window.top) {
-      iframeFallback.classList.remove('hidden');
-    }
+    if (window.self !== window.top) iframeFallback.classList.remove('hidden');
 
     async function doSignIn() {
       clearError();
@@ -254,7 +252,6 @@
     const btnCreateDevice = document.getElementById('btnCreateDevice');
     const inputDeviceName = document.getElementById('inputDeviceName');
     const devicesContainer = document.getElementById('devicesContainer');
-
     btnAddDevice.onclick = () => newDeviceForm.classList.toggle('hidden');
 
     function randCode(len) {
@@ -277,6 +274,11 @@
           pairingCode,
           kioskLocked: true,
           linkBlocked: true,
+          bedtimeEnabled: false,
+          bedtimeStart: '23:00',
+          bedtimeEnd: '07:00',
+          batteryPct: -1,
+          currentApp: '',
           commandNonce: 0,
           pendingCommand: '',
           apps: [],
@@ -289,13 +291,13 @@
       }
     };
 
-    function formatRemainingSec(sec) {
-      if (typeof sec !== 'number' || sec < 0) return '';
+    function formatDurationSec(sec) {
+      if (typeof sec !== 'number' || sec <= 0) return '0초';
       const m = Math.floor(sec / 60);
       const s = sec % 60;
-      if (m > 0 && s > 0) return `${m}분 ${s}초 남음`;
-      if (m > 0) return `${m}분 남음`;
-      return `${s}초 남음`;
+      if (m > 0 && s > 0) return `${m}분 ${s}초`;
+      if (m > 0) return `${m}분`;
+      return `${s}초`;
     }
 
     const searchQueries = {};
@@ -317,21 +319,22 @@
         const card = document.createElement('div');
         card.className = 'card';
 
-        const lastSeen = data.lastSeenAt
-          ? new Date(data.lastSeenAt).toLocaleString('ko-KR')
-          : '아직 동기화되지 않음';
+        const lastSeen = data.lastSeenAt ? new Date(data.lastSeenAt).toLocaleString('ko-KR') : '아직 동기화되지 않음';
+        const batText = (typeof data.batteryPct === 'number' && data.batteryPct >= 0) ? `🔋 ${data.batteryPct}%` : '';
+        const curAppText = data.currentApp ? `📱 현재: ${data.currentApp}` : '';
+        const statusLine = [batText, curAppText, `동기화: ${lastSeen}`].filter(Boolean).join(' · ');
 
         const apps = Array.isArray(data.apps) ? data.apps : [];
         const q = (searchQueries[id] || '').toLowerCase();
         const filtered = apps
           .filter(a => !q || (a.label || '').toLowerCase().includes(q) || (a.packageName || '').toLowerCase().includes(q))
-          .sort((a, b) => (b.allowed ? 1 : 0) - (a.allowed ? 1 : 0) || (a.label || '').localeCompare(b.label || ''));
+          .sort((a, b) => (b.allowed ? 1 : 0) - (a.allowed ? 1 : 0) || (b.usedSec || 0) - (a.usedSec || 0) || (a.label || '').localeCompare(b.label || ''));
 
         card.innerHTML = `
-          <div class="row" style="margin-bottom:10px;">
+          <div class="row" style="margin-bottom:8px;">
             <div>
               <div style="font-size:17px; font-weight:700;">${escapeHtml(data.deviceName || id)}</div>
-              <div class="muted">최근 동기화: ${escapeHtml(lastSeen)}</div>
+              <div class="muted">${escapeHtml(statusLine)}</div>
             </div>
             <div style="display:flex; gap:6px; align-items:center;">
               <span class="badge ${data.kioskLocked ? 'badge-ok' : 'badge-warn'}">${data.kioskLocked ? '🔒 잠금 중' : '🔓 잠금 해제됨'}</span>
@@ -340,26 +343,47 @@
           </div>
 
           <div class="pair-box">
-            <div><b>폰 연결 정보</b> (학습 런처 → 관리자 메뉴 → ☁️ 원격 관리 연결)</div>
+            <div><b>폰 / 관리자 APK 연결 정보</b></div>
             <div>서버 주소: <span class="code">${escapeHtml(window.location.origin)}</span></div>
             <div>기기 ID: <span class="code">${escapeHtml(id)}</span> &nbsp; 페어링 코드: <span class="code">${escapeHtml(data.pairingCode || '')}</span></div>
           </div>
 
-          <div class="row" style="margin-top:12px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+          <div class="row" style="margin-top:12px;">
             <button class="btn ${data.kioskLocked ? 'btn-red' : 'btn-green'} btn-sm" data-toggle-lock="${id}">
               ${data.kioskLocked ? '🔓 완전 잠금 끄기' : '🔒 완전 잠금 켜기'}
             </button>
             <button class="btn btn-outline btn-sm" data-toggle-link="${id}">
               ${data.linkBlocked ? '🚫 외부 링크 차단: 켜짐' : '🔗 외부 링크 차단: 꺼짐'}
             </button>
+            <button class="btn btn-outline btn-sm" data-cmd="${id}|home">🏠 즉시 런처 복귀</button>
           </div>
 
-          <div style="margin-top:12px;">
-            <div class="row" style="margin-bottom:8px;">
-              <b style="font-size:14px;">앱 허용 및 시간 제한 (${apps.filter(a => a.allowed).length}개 허용됨)</b>
-              <input class="input" style="max-width:220px; padding:6px 10px; font-size:13px;" placeholder="앱 검색..." value="${escapeHtml(searchQueries[id] || '')}" data-search="${id}" />
+          <!-- Remote Message & PIN Change -->
+          <div class="sub-box">
+            <div class="row" style="gap:8px; margin-bottom:8px;">
+              <input class="input" style="flex:1; padding:7px 10px; font-size:13px;" placeholder="구형폰 화면에 띄울 알림 메시지..." data-msg-input="${id}" />
+              <button class="btn btn-sm" data-send-msg="${id}">💬 알림 보내기</button>
             </div>
-            ${apps.length === 0 ? '<div class="muted" style="padding:12px 0;">폰에서 원격 관리 연결 및 동기화를 1회 실행하면 설치된 앱 목록이 여기에 표시됩니다.</div>' : ''}
+            <div class="row" style="gap:8px;">
+              <label class="muted" style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input type="checkbox" ${data.bedtimeEnabled ? 'checked' : ''} data-bed-enable="${id}" />
+                🌙 야간 취침 잠금
+              </label>
+              <input class="input input-sm" style="width:74px;" value="${escapeHtml(data.bedtimeStart || '23:00')}" data-bed-start="${id}" />
+              <span class="muted">~</span>
+              <input class="input input-sm" style="width:74px;" value="${escapeHtml(data.bedtimeEnd || '07:00')}" data-bed-end="${id}" />
+              <button class="btn btn-outline btn-sm" data-save-bed="${id}">저장</button>
+              <button class="btn btn-outline btn-sm" data-change-pin="${id}">🔑 원격 PIN 변경</button>
+            </div>
+          </div>
+
+          <!-- App Whitelist & Usage Time -->
+          <div style="margin-top:14px;">
+            <div class="row" style="margin-bottom:8px;">
+              <b style="font-size:14px;">앱 허용 · 오늘 사용 시간 (${apps.filter(a => a.allowed).length}개 허용됨)</b>
+              <input class="input" style="max-width:200px; padding:6px 10px; font-size:13px;" placeholder="앱 검색..." value="${escapeHtml(searchQueries[id] || '')}" data-search="${id}" />
+            </div>
+            ${apps.length === 0 ? '<div class="muted" style="padding:12px 0;">폰에서 원격 관리 연결 및 동기화를 1회 실행하면 설치된 앱 목록이 표시됩니다.</div>' : ''}
             <div data-applist="${id}"></div>
           </div>
         `;
@@ -368,12 +392,16 @@
         for (const appItem of filtered) {
           const itemEl = document.createElement('div');
           itemEl.className = 'app-item';
-          const remText = appItem.dailyLimitMin > 0 ? formatRemainingSec(appItem.remainingSec) : '';
+          const usedText = `오늘 ${formatDurationSec(Number(appItem.usedSec || 0))} 사용`;
+          const remText = (appItem.dailyLimitMin > 0 && typeof appItem.remainingSec === 'number' && appItem.remainingSec >= 0)
+            ? ` · 남음 ${formatDurationSec(appItem.remainingSec)}`
+            : '';
           itemEl.innerHTML = `
             <div class="row">
               <div>
                 <div style="font-weight:600; font-size:14px;">${escapeHtml(appItem.label)}</div>
-                <div class="muted">${escapeHtml(appItem.packageName)} ${remText ? ' · <span style="color:#60a5fa;">' + remText + '</span>' : ''}</div>
+                <div class="muted">${escapeHtml(appItem.packageName)}</div>
+                <div style="font-size:12px; color:#60a5fa; margin-top:2px;">⏱ ${usedText}${remText}</div>
               </div>
               <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
                 <input type="checkbox" ${appItem.allowed ? 'checked' : ''} data-allow="${id}|${appItem.packageName}" />
@@ -400,27 +428,60 @@
           appListEl.appendChild(itemEl);
         }
 
-        // Bind events for this card
         card.querySelector(`[data-del="${id}"]`).onclick = async () => {
           if (!confirm('이 기기를 목록에서 삭제하시겠습니까?')) return;
           try { await deleteDoc(doc(db, 'devices', id)); } catch (e) { handleFirestoreError(e, 'delete', `devices/${id}`); }
         };
         card.querySelector(`[data-toggle-lock="${id}"]`).onclick = async () => {
-          try {
-            await updateDoc(doc(db, 'devices', id), {
-              kioskLocked: !data.kioskLocked,
-              updatedAt: new Date().toISOString(),
-            });
-          } catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
+          try { await updateDoc(doc(db, 'devices', id), { kioskLocked: !data.kioskLocked, updatedAt: new Date().toISOString() }); }
+          catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
         };
         card.querySelector(`[data-toggle-link="${id}"]`).onclick = async () => {
+          try { await updateDoc(doc(db, 'devices', id), { linkBlocked: !data.linkBlocked, updatedAt: new Date().toISOString() }); }
+          catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
+        };
+
+        card.querySelector(`[data-send-msg="${id}"]`).onclick = async () => {
+          const inp = card.querySelector(`[data-msg-input="${id}"]`);
+          const msg = (inp.value || '').trim();
+          if (!msg) return;
           try {
             await updateDoc(doc(db, 'devices', id), {
-              linkBlocked: !data.linkBlocked,
+              pendingCommand: 'toast:' + msg.slice(0, 180),
+              commandNonce: Number(data.commandNonce || 0) + 1,
+              updatedAt: new Date().toISOString(),
+            });
+            inp.value = '';
+          } catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
+        };
+
+        card.querySelector(`[data-save-bed="${id}"]`).onclick = async () => {
+          const enabled = card.querySelector(`[data-bed-enable="${id}"]`).checked;
+          const start = card.querySelector(`[data-bed-start="${id}"]`).value.trim() || '23:00';
+          const end = card.querySelector(`[data-bed-end="${id}"]`).value.trim() || '07:00';
+          try {
+            await updateDoc(doc(db, 'devices', id), {
+              bedtimeEnabled: enabled,
+              bedtimeStart: start,
+              bedtimeEnd: end,
               updatedAt: new Date().toISOString(),
             });
           } catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
         };
+
+        card.querySelector(`[data-change-pin="${id}"]`).onclick = async () => {
+          const newPin = prompt('새 관리자 PIN 번호를 입력하세요 (4자리 이상 숫자):');
+          if (!newPin || newPin.trim().length < 4) return;
+          try {
+            await updateDoc(doc(db, 'devices', id), {
+              pendingCommand: 'setpin:' + newPin.trim(),
+              commandNonce: Number(data.commandNonce || 0) + 1,
+              updatedAt: new Date().toISOString(),
+            });
+            alert('원격 PIN 변경 명령을 전송했습니다.');
+          } catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
+        };
+
         const searchInput = card.querySelector(`[data-search="${id}"]`);
         searchInput.oninput = (e) => {
           searchQueries[id] = e.target.value;
@@ -436,9 +497,8 @@
           cb.onchange = async () => {
             const [, pkg] = cb.getAttribute('data-allow').split('|');
             const nextApps = apps.map(a => a.packageName === pkg ? { ...a, allowed: cb.checked } : a);
-            try {
-              await updateDoc(doc(db, 'devices', id), { apps: nextApps, updatedAt: new Date().toISOString() });
-            } catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
+            try { await updateDoc(doc(db, 'devices', id), { apps: nextApps, updatedAt: new Date().toISOString() }); }
+            catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
           };
         });
 
@@ -451,9 +511,8 @@
             const nextApps = apps.map(a => a.packageName === pkg
               ? { ...a, sessionLimitMin: Math.max(0, sVal), dailyLimitMin: Math.max(0, dVal), bgAudio: bgVal }
               : a);
-            try {
-              await updateDoc(doc(db, 'devices', id), { apps: nextApps, updatedAt: new Date().toISOString() });
-            } catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
+            try { await updateDoc(doc(db, 'devices', id), { apps: nextApps, updatedAt: new Date().toISOString() }); }
+            catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
           };
         });
 

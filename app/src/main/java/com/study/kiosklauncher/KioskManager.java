@@ -210,6 +210,72 @@ public class KioskManager {
         return getAppLimitMinutes(pkg) > 0 && getRemainingMs(pkg) <= 0L;
     }
 
+    public int getUsedSecToday(String pkg) {
+        String today = todayKey();
+        String savedDate = prefs.getString("used_date_" + pkg, "");
+        if (!today.equals(savedDate)) {
+            return 0;
+        }
+        return Math.max(0, prefs.getInt("used_sec_" + pkg, 0));
+    }
+
+    public void addUsedSecToday(String pkg, int deltaSec) {
+        if (deltaSec <= 0) return;
+        int cur = getUsedSecToday(pkg);
+        prefs.edit()
+                .putInt("used_sec_" + pkg, cur + deltaSec)
+                .putString("used_date_" + pkg, todayKey())
+                .apply();
+    }
+
+    public boolean isBedtimeEnabled() {
+        return prefs.getBoolean("bedtime_enabled", false);
+    }
+
+    public String getBedtimeStart() {
+        return prefs.getString("bedtime_start", "23:00");
+    }
+
+    public String getBedtimeEnd() {
+        return prefs.getString("bedtime_end", "07:00");
+    }
+
+    public void setBedtimeConfig(boolean enabled, String start, String end) {
+        prefs.edit()
+                .putBoolean("bedtime_enabled", enabled)
+                .putString("bedtime_start", (start == null || start.isEmpty()) ? "23:00" : start)
+                .putString("bedtime_end", (end == null || end.isEmpty()) ? "07:00" : end)
+                .apply();
+    }
+
+    public boolean isInBedtimeWindow() {
+        if (!isBedtimeEnabled()) return false;
+        try {
+            int startMin = parseHhMm(getBedtimeStart());
+            int endMin = parseHhMm(getBedtimeEnd());
+            if (startMin < 0 || endMin < 0 || startMin == endMin) return false;
+
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            int nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE);
+            if (startMin < endMin) {
+                return nowMin >= startMin && nowMin < endMin;
+            } else {
+                return nowMin >= startMin || nowMin < endMin;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private int parseHhMm(String hhmm) {
+        String[] parts = hhmm.trim().split(":");
+        if (parts.length != 2) return -1;
+        int h = Integer.parseInt(parts[0].trim());
+        int m = Integer.parseInt(parts[1].trim());
+        if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
+        return h * 60 + m;
+    }
+
     public void startTimedSession(String pkg) {
         prefs.edit()
                 .putString(KEY_ACTIVE_PKG, pkg)
@@ -229,11 +295,14 @@ public class KioskManager {
                 .remove(KEY_ACTIVE_START_MS)
                 .apply();
 
-        if (activePkg != null && startMs > 0L && getAppLimitMinutes(activePkg) > 0) {
+        if (activePkg != null && startMs > 0L) {
             long elapsed = Math.max(0L, System.currentTimeMillis() - startMs);
-            long rem = getRemainingMs(activePkg);
-            if (rem != Long.MAX_VALUE) {
-                setRemainingMs(activePkg, Math.max(0L, rem - elapsed));
+            addUsedSecToday(activePkg, (int) (elapsed / 1000L));
+            if (getAppLimitMinutes(activePkg) > 0) {
+                long rem = getRemainingMs(activePkg);
+                if (rem != Long.MAX_VALUE) {
+                    setRemainingMs(activePkg, Math.max(0L, rem - elapsed));
+                }
             }
         }
     }

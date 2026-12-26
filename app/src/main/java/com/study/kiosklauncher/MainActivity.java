@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     private int draggedPos = -1;
     private boolean dragMoved = false;
     private AppEntry draggedApp = null;
+    private String currentAppLabel = "학습 런처 홈";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -110,6 +111,7 @@ public class MainActivity extends Activity {
         } else {
             TimerReceiver.cancelTimers(this);
             kioskManager.stopTimedSessionAndDeduct();
+            currentAppLabel = "학습 런처 홈";
         }
 
         if (kioskManager.isDeviceOwner() && kioskManager.isKioskEnabledPref()) {
@@ -327,6 +329,30 @@ public class MainActivity extends Activity {
     }
 
     private void launchApp(final AppEntry app) {
+        if (kioskManager.isInBedtimeWindow()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("🌙 야간 취침 잠금 시간")
+                    .setMessage("취침 시간(" + kioskManager.getBedtimeStart() + " ~ "
+                            + kioskManager.getBedtimeEnd() + ")에는 앱을 실행할 수 없습니다.")
+                    .setPositiveButton("관리자 PIN으로 실행", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            promptPinForAction(new Runnable() {
+                                @Override
+                                public void run() {
+                                    launchAppBypassBedtime(app);
+                                }
+                            });
+                        }
+                    })
+                    .setNegativeButton("닫기", null)
+                    .show();
+            return;
+        }
+        launchAppBypassBedtime(app);
+    }
+
+    private void launchAppBypassBedtime(final AppEntry app) {
         int dailyMin = kioskManager.getAppLimitMinutes(app.packageName);
         int sessionMin = kioskManager.getSessionLimitMinutes(app.packageName);
 
@@ -350,9 +376,11 @@ public class MainActivity extends Activity {
             return;
         }
 
+        // Always start session so today's usage seconds are tracked even for unlimited apps
+        kioskManager.startTimedSession(app.packageName);
+        currentAppLabel = app.label;
         if (dailyMin > 0 || sessionMin > 0) {
             long effectiveMs = kioskManager.getEffectiveLaunchMs(app.packageName);
-            kioskManager.startTimedSession(app.packageName);
             TimerReceiver.scheduleTimers(this, app.packageName, app.label, effectiveMs);
             TimerOverlayService.start(this, app.label, effectiveMs);
         }
@@ -671,9 +699,10 @@ public class MainActivity extends Activity {
             items.add(item);
         }
 
-        cloudSyncManager.syncNow(items, kioskManager, new CloudSyncManager.SyncListener() {
+        cloudSyncManager.syncNow(items, currentAppLabel, kioskManager, new CloudSyncManager.SyncListener() {
             @Override
-            public void onSyncSuccess(final boolean kioskLocked, final boolean linkBlocked, final String commandNote) {
+            public void onSyncSuccess(final boolean kioskLocked, final boolean linkBlocked,
+                                      final String commandNote, final String forceHomePkg) {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -689,10 +718,18 @@ public class MainActivity extends Activity {
                         } else {
                             kioskManager.setKioskEnabledPref(kioskLocked);
                         }
+                        if (forceHomePkg != null) {
+                            TimerReceiver.cancelTimers(MainActivity.this);
+                            kioskManager.stopTimedSessionAndDeduct();
+                            currentAppLabel = "학습 런처 홈";
+                            Intent home = new Intent(MainActivity.this, MainActivity.class);
+                            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                            startActivity(home);
+                        }
                         updateBadges();
                         loadAllowedApps();
                         if (commandNote != null && !commandNote.isEmpty()) {
-                            Toast.makeText(MainActivity.this, "원격 명령: " + commandNote, Toast.LENGTH_LONG).show();
+                            Toast.makeText(MainActivity.this, commandNote, Toast.LENGTH_LONG).show();
                         } else if (showToast) {
                             Toast.makeText(MainActivity.this, "원격 동기화 완료!", Toast.LENGTH_SHORT).show();
                         }

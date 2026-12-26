@@ -7,6 +7,11 @@ rules_version = '2';
 //   pairingCode: string (required, immutable, size 4..16)
 //   kioskLocked: bool (required)
 //   linkBlocked: bool (required)
+//   bedtimeEnabled: bool (optional)
+//   bedtimeStart: string (optional, HH:mm, size <= 8)
+//   bedtimeEnd: string (optional, HH:mm, size <= 8)
+//   batteryPct: number (optional, -1..100)
+//   currentApp: string (optional, size <= 80)
 //   commandNonce: number (required, >= 0)
 //   pendingCommand: string (required, size <= 200)
 //   apps: list (required, size <= 250)
@@ -46,8 +51,9 @@ service cloud.firestore {
         ])
         && hasOnlyAllowedFields([
           'ownerId', 'deviceName', 'pairingCode', 'kioskLocked',
-          'linkBlocked', 'commandNonce', 'pendingCommand', 'apps',
-          'lastSeenAt', 'updatedAt'
+          'linkBlocked', 'bedtimeEnabled', 'bedtimeStart', 'bedtimeEnd',
+          'batteryPct', 'currentApp', 'commandNonce', 'pendingCommand',
+          'apps', 'lastSeenAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && data.deviceName is string && data.deviceName.size() > 0 && data.deviceName.size() <= 80
@@ -55,6 +61,11 @@ service cloud.firestore {
         && data.pairingCode.matches("^[A-Z0-9]+$")
         && data.kioskLocked is bool
         && data.linkBlocked is bool
+        && (!('bedtimeEnabled' in data) || data.bedtimeEnabled is bool)
+        && (!('bedtimeStart' in data) || (data.bedtimeStart is string && data.bedtimeStart.size() <= 8))
+        && (!('bedtimeEnd' in data) || (data.bedtimeEnd is string && data.bedtimeEnd.size() <= 8))
+        && (!('batteryPct' in data) || (data.batteryPct is number && data.batteryPct >= -1 && data.batteryPct <= 100))
+        && (!('currentApp' in data) || (data.currentApp is string && data.currentApp.size() <= 80))
         && data.commandNonce is number && data.commandNonce >= 0
         && data.pendingCommand is string && data.pendingCommand.size() <= 200
         && data.apps is list && data.apps.size() <= 250
