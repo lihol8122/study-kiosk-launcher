@@ -24,3 +24,12 @@ git clone https://github.com/lihol8122/study-kiosk-launcher.git
 cd study-kiosk-launcher
 .\install_s8.bat
 ```
+
+## 비밀번호(PIN) 분실 시 ADB로 리셋
+```powershell
+# 초기값(1234)으로 리셋 (또는 reset_pin.bat 더블클릭)
+adb shell am broadcast -n com.study.kiosklauncher/.PinResetReceiver -a com.study.kiosklauncher.ACTION_RESET_PIN
+
+# 원하는 번호(예: 5678)로 바로 변경
+adb shell am broadcast -n com.study.kiosklauncher/.PinResetReceiver -a com.study.kiosklauncher.ACTION_RESET_PIN --es pin 5678
+```

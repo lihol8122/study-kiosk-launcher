@@ -292,6 +292,10 @@ public class KioskManager {
         prefs.edit().putString(KEY_PIN_HASH, sha256(newPin)).apply();
     }
 
+    public void resetPinToDefault() {
+        prefs.edit().remove(KEY_PIN_HASH).apply();
+    }
+
     public String getAdbCommand() {
         return "adb shell dpm set-device-owner "
                 + context.getPackageName() + "/.KioskDeviceAdminReceiver";
