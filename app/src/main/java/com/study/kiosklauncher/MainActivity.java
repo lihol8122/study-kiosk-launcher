@@ -2,6 +2,7 @@ package com.study.kiosklauncher;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -11,6 +12,7 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +21,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.TypedValue;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -79,6 +82,7 @@ public class MainActivity extends Activity {
 
     private int titleTapCount = 0;
     private long firstTapTime = 0L;
+    private int draggedPos = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -151,6 +155,23 @@ public class MainActivity extends Activity {
                 if (position >= 0 && position < allowedApps.size()) {
                     launchApp(allowedApps.get(position));
                 }
+            }
+        });
+
+        gridApps.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= allowedApps.size()) return false;
+                draggedPos = position;
+                ClipData data = ClipData.newPlainText("app_pos", String.valueOf(position));
+                View.DragShadowBuilder shadow = new View.DragShadowBuilder(view);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    view.startDragAndDrop(data, shadow, null, 0);
+                } else {
+                    view.startDrag(data, shadow, null, 0);
+                }
+                gridAdapter.notifyDataSetChanged();
+                return true;
             }
         });
 
@@ -254,6 +275,7 @@ public class MainActivity extends Activity {
     private void loadAllowedApps() {
         Set<String> allowedSet = kioskManager.getAllowedPackages();
         List<AppEntry> allApps = queryAllLaunchableApps();
+        final List<String> savedOrder = kioskManager.getAppOrder();
 
         allowedApps.clear();
         for (AppEntry app : allApps) {
@@ -261,6 +283,18 @@ public class MainActivity extends Activity {
                 allowedApps.add(app);
             }
         }
+
+        Collections.sort(allowedApps, new Comparator<AppEntry>() {
+            @Override
+            public int compare(AppEntry a, AppEntry b) {
+                int idxA = savedOrder.indexOf(a.packageName);
+                int idxB = savedOrder.indexOf(b.packageName);
+                if (idxA != -1 && idxB != -1) return Integer.compare(idxA, idxB);
+                if (idxA != -1) return -1;
+                if (idxB != -1) return 1;
+                return a.label.compareToIgnoreCase(b.label);
+            }
+        });
 
         gridAdapter.notifyDataSetChanged();
         if (allowedApps.isEmpty()) {
@@ -270,6 +304,14 @@ public class MainActivity extends Activity {
             gridApps.setVisibility(View.VISIBLE);
             layoutEmpty.setVisibility(View.GONE);
         }
+    }
+
+    private void persistCurrentAppOrder() {
+        List<String> order = new ArrayList<>();
+        for (AppEntry app : allowedApps) {
+            order.add(app.packageName);
+        }
+        kioskManager.saveAppOrder(order);
     }
 
     private void launchApp(final AppEntry app) {
@@ -382,6 +424,39 @@ public class MainActivity extends Activity {
                 tvTimer.setVisibility(View.GONE);
                 ivIcon.setAlpha(1.0f);
             }
+
+            v.setAlpha(position == draggedPos ? 0.35f : 1.0f);
+            final int targetPos = position;
+            v.setOnDragListener(new View.OnDragListener() {
+                @Override
+                public boolean onDrag(View view, DragEvent event) {
+                    switch (event.getAction()) {
+                        case DragEvent.ACTION_DRAG_STARTED:
+                            return true;
+                        case DragEvent.ACTION_DRAG_ENTERED:
+                            if (draggedPos >= 0 && draggedPos < allowedApps.size()
+                                    && targetPos >= 0 && targetPos < allowedApps.size()
+                                    && draggedPos != targetPos) {
+                                AppEntry moved = allowedApps.remove(draggedPos);
+                                allowedApps.add(targetPos, moved);
+                                draggedPos = targetPos;
+                                gridAdapter.notifyDataSetChanged();
+                            }
+                            return true;
+                        case DragEvent.ACTION_DROP:
+                            persistCurrentAppOrder();
+                            return true;
+                        case DragEvent.ACTION_DRAG_ENDED:
+                            if (draggedPos != -1) {
+                                draggedPos = -1;
+                                persistCurrentAppOrder();
+                                gridAdapter.notifyDataSetChanged();
+                            }
+                            return true;
+                    }
+                    return true;
+                }
+            });
             return v;
         }
     }
