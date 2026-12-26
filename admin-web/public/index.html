@@ -303,6 +303,7 @@
     const searchQueries = {};
 
     function renderDevices(docs) {
+      const savedScrollY = window.scrollY;
       document.getElementById('deviceCountLabel').textContent = `연결된 기기 ${docs.length}대`;
       devicesContainer.innerHTML = '';
 
@@ -530,6 +531,9 @@
         });
 
         devicesContainer.appendChild(card);
+      }
+      if (savedScrollY > 0) {
+        requestAnimationFrame(() => window.scrollTo(0, savedScrollY));
       }
     }
 
