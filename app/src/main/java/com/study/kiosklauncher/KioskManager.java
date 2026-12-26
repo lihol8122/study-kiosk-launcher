@@ -339,6 +339,13 @@ public class KioskManager {
                 lockPackages.add("com.samsung.android.samsungpass");
             }
 
+            // Gemini (com.google.android.apps.bard) runs its UI inside the Google App shell
+            if (lockPackages.contains("com.google.android.apps.bard")) {
+                lockPackages.add("com.google.android.googlequicksearchbox");
+                lockPackages.add("com.google.android.gms");
+                lockPackages.add("com.google.android.tts");
+            }
+
             String imePkg = getDefaultImePackage();
             if (imePkg != null && !imePkg.isEmpty()) {
                 lockPackages.add(imePkg);
