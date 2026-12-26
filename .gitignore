@@ -1,0 +1,6 @@
+build_direct/
+dist/
+*.keystore
+!signing/kiosklauncher.keystore
+.idea/
+*.iml
