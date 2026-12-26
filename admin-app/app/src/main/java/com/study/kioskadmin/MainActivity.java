@@ -373,20 +373,14 @@ public class MainActivity extends Activity {
         }
 
         if (!allowedList.isEmpty()) {
-            addSectionHeader("✅ 허용된 앱 (" + allowedList.size() + "개)", "#6EE7B7");
-            for (JSONObject app : allowedList) {
-                addAppRow(app);
-            }
+            addSectionWithScroll("✅ 허용된 앱 (" + allowedList.size() + "개)", "#6EE7B7", allowedList);
         }
         if (!blockedList.isEmpty()) {
-            addSectionHeader("⛔ 허용되지 않은 앱 (" + blockedList.size() + "개)", "#94A3B8");
-            for (JSONObject app : blockedList) {
-                addAppRow(app);
-            }
+            addSectionWithScroll("⛔ 허용되지 않은 앱 (" + blockedList.size() + "개)", "#94A3B8", blockedList);
         }
     }
 
-    private void addSectionHeader(String title, String hexColor) {
+    private void addSectionWithScroll(String title, String hexColor, List<JSONObject> items) {
         TextView hdr = new TextView(this);
         hdr.setText(title);
         hdr.setTextColor(Color.parseColor(hexColor));
@@ -396,12 +390,32 @@ public class MainActivity extends Activity {
         hdr.setPadding(dp(10), dp(7), dp(10), dp(7));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(8), 0, dp(2));
+        lp.setMargins(0, dp(10), 0, 0);
         hdr.setLayoutParams(lp);
         layoutAppList.addView(hdr);
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setBackgroundColor(Color.parseColor("#151F30"));
+        int maxH = Math.min(dp(240), Math.max(dp(72), items.size() * dp(64)));
+        sv.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        sv.setOnTouchListener((v, event) -> {
+            v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(8), 0, dp(8), 0);
+
+        for (JSONObject app : items) {
+            addAppRow(inner, app);
+        }
+        sv.addView(inner);
+        layoutAppList.addView(sv);
     }
 
-    private void addAppRow(final JSONObject app) {
+    private void addAppRow(LinearLayout target, final JSONObject app) {
         String label = app.optString("label", "");
 
         LinearLayout row = new LinearLayout(this);
@@ -451,12 +465,12 @@ public class MainActivity extends Activity {
         });
         row.addView(cb);
 
-        layoutAppList.addView(row);
+        target.addView(row);
 
         View div = new View(this);
         div.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
         div.setBackgroundColor(Color.parseColor("#334155"));
-        layoutAppList.addView(div);
+        target.addView(div);
     }
 
     private void showAppControlDialog(final JSONObject app) {
