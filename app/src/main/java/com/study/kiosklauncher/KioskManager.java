@@ -88,6 +88,14 @@ public class KioskManager {
         prefs.edit().putBoolean(KEY_BLOCK_LINKS, enabled).apply();
     }
 
+    public boolean isDarkTheme() {
+        return prefs.getBoolean("dark_theme", true);
+    }
+
+    public void setDarkTheme(boolean dark) {
+        prefs.edit().putBoolean("dark_theme", dark).apply();
+    }
+
     public Set<String> getAllowedPackages() {
         Set<String> stored = prefs.getStringSet(KEY_ALLOWED_APPS, null);
         if (stored == null) {

@@ -78,6 +78,11 @@ public class MainActivity extends Activity {
     private TextView tvDate;
     private TextView tvLockBadge;
     private TextView tvLinkBadge;
+    private TextView btnThemeToggle;
+    private LinearLayout rootLayout;
+    private LinearLayout headerLayout;
+    private TextView tvEmptyTitle;
+    private TextView tvEmptySub;
     private GridView gridApps;
     private LinearLayout layoutEmpty;
 
@@ -90,15 +95,19 @@ public class MainActivity extends Activity {
     private boolean dragMoved = false;
     private AppEntry draggedApp = null;
     private String currentAppLabel = "학습 런처 홈";
+    private boolean isDarkTheme = true;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        kioskManager = new KioskManager(this);
+        isDarkTheme = kioskManager.isDarkTheme();
+        setTheme(isDarkTheme ? R.style.AppTheme : R.style.AppThemeLight);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        kioskManager = new KioskManager(this);
         cloudSyncManager = new CloudSyncManager(this);
         bindViews();
+        applyThemeColors();
         setupListeners();
     }
 
@@ -148,11 +157,16 @@ public class MainActivity extends Activity {
     }
 
     private void bindViews() {
+        rootLayout = findViewById(R.id.rootLayout);
+        headerLayout = findViewById(R.id.headerLayout);
         layoutHeaderTitle = findViewById(R.id.layoutHeaderTitle);
         tvClock = findViewById(R.id.tvClock);
         tvDate = findViewById(R.id.tvDate);
+        btnThemeToggle = findViewById(R.id.btnThemeToggle);
         tvLockBadge = findViewById(R.id.tvLockBadge);
         tvLinkBadge = findViewById(R.id.tvLinkBadge);
+        tvEmptyTitle = findViewById(R.id.tvEmptyTitle);
+        tvEmptySub = findViewById(R.id.tvEmptySub);
         gridApps = findViewById(R.id.gridApps);
         layoutEmpty = findViewById(R.id.layoutEmpty);
 
@@ -160,7 +174,38 @@ public class MainActivity extends Activity {
         gridApps.setAdapter(gridAdapter);
     }
 
+    private void applyThemeColors() {
+        if (isDarkTheme) {
+            rootLayout.setBackgroundColor(Color.parseColor("#111827"));
+            headerLayout.setBackgroundColor(Color.parseColor("#090D16"));
+            tvClock.setTextColor(Color.parseColor("#FFFFFF"));
+            tvDate.setTextColor(Color.parseColor("#94A3B8"));
+            btnThemeToggle.setText("☀️");
+            btnThemeToggle.setBackgroundColor(Color.parseColor("#1E293B"));
+            tvLockBadge.setBackgroundColor(Color.parseColor("#1E293B"));
+            tvEmptyTitle.setTextColor(Color.parseColor("#F1F5F9"));
+            tvEmptySub.setTextColor(Color.parseColor("#94A3B8"));
+        } else {
+            rootLayout.setBackgroundColor(Color.parseColor("#F1F5F9"));
+            headerLayout.setBackgroundColor(Color.parseColor("#1E293B"));
+            tvClock.setTextColor(Color.parseColor("#FFFFFF"));
+            tvDate.setTextColor(Color.parseColor("#CBD5E1"));
+            btnThemeToggle.setText("🌙");
+            btnThemeToggle.setBackgroundColor(Color.parseColor("#334155"));
+            tvLockBadge.setBackgroundColor(Color.parseColor("#334155"));
+            tvEmptyTitle.setTextColor(Color.parseColor("#0F172A"));
+            tvEmptySub.setTextColor(Color.parseColor("#475569"));
+        }
+    }
+
     private void setupListeners() {
+        btnThemeToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                kioskManager.setDarkTheme(!isDarkTheme);
+                recreate();
+            }
+        });
         gridApps.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
@@ -438,6 +483,8 @@ public class MainActivity extends Activity {
             ImageView ivIcon = v.findViewById(R.id.ivAppIcon);
             TextView tvLabel = v.findViewById(R.id.tvAppLabel);
             TextView tvTimer = v.findViewById(R.id.tvAppTimer);
+            v.setBackgroundResource(isDarkTheme ? R.drawable.bg_app_tile : R.drawable.bg_app_tile_light);
+            tvLabel.setTextColor(Color.parseColor(isDarkTheme ? "#F1F5F9" : "#0F172A"));
             ivIcon.setImageDrawable(app.icon);
             tvLabel.setText(app.label);
 
@@ -447,19 +494,19 @@ public class MainActivity extends Activity {
                 tvTimer.setVisibility(View.VISIBLE);
                 if (kioskManager.isAppTimeExpired(app.packageName)) {
                     tvTimer.setText("🔒 시간 종료");
-                    tvTimer.setTextColor(Color.parseColor("#F87171"));
+                    tvTimer.setTextColor(Color.parseColor(isDarkTheme ? "#F87171" : "#DC2626"));
                     ivIcon.setAlpha(0.45f);
                 } else {
                     long remMs = kioskManager.getRemainingMs(app.packageName);
                     String prefix = sessionMin > 0 ? "⏱ " + sessionMin + "분/" : "⏱ ";
                     tvTimer.setText(prefix + formatRemaining(remMs));
-                    tvTimer.setTextColor(Color.parseColor("#60A5FA"));
+                    tvTimer.setTextColor(Color.parseColor(isDarkTheme ? "#60A5FA" : "#2563EB"));
                     ivIcon.setAlpha(1.0f);
                 }
             } else if (sessionMin > 0) {
                 tvTimer.setVisibility(View.VISIBLE);
                 tvTimer.setText("⏱ 1회 " + sessionMin + "분");
-                tvTimer.setTextColor(Color.parseColor("#60A5FA"));
+                tvTimer.setTextColor(Color.parseColor(isDarkTheme ? "#60A5FA" : "#2563EB"));
                 ivIcon.setAlpha(1.0f);
             } else {
                 tvTimer.setVisibility(View.GONE);
@@ -978,12 +1025,12 @@ public class MainActivity extends Activity {
 
         final EditText etFilter = new EditText(this);
         etFilter.setHint("앱 이름 또는 패키지명 검색...");
-        etFilter.setTextColor(Color.parseColor("#F1F5F9"));
-        etFilter.setHintTextColor(Color.parseColor("#64748B"));
+        etFilter.setTextColor(Color.parseColor(isDarkTheme ? "#F1F5F9" : "#0F172A"));
+        etFilter.setHintTextColor(Color.parseColor(isDarkTheme ? "#64748B" : "#94A3B8"));
         etFilter.setSingleLine(true);
         etFilter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         etFilter.setPadding(dp(12), dp(10), dp(12), dp(10));
-        etFilter.setBackgroundResource(R.drawable.bg_app_tile);
+        etFilter.setBackgroundResource(isDarkTheme ? R.drawable.bg_app_tile : R.drawable.bg_app_tile_light);
         LinearLayout.LayoutParams filterParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         filterParams.setMargins(0, 0, 0, dp(10));
@@ -1060,14 +1107,14 @@ public class MainActivity extends Activity {
 
                     tvName = new TextView(MainActivity.this);
                     tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                    tvName.setTextColor(Color.parseColor("#F1F5F9"));
+                    tvName.setTextColor(Color.parseColor(isDarkTheme ? "#F1F5F9" : "#0F172A"));
                     tvName.setMaxLines(1);
                     tvName.setTag("name");
                     textCol.addView(tvName);
 
                     tvPkg = new TextView(MainActivity.this);
                     tvPkg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                    tvPkg.setTextColor(Color.parseColor("#94A3B8"));
+                    tvPkg.setTextColor(Color.parseColor(isDarkTheme ? "#94A3B8" : "#64748B"));
                     tvPkg.setMaxLines(1);
                     tvPkg.setTag("pkg");
                     textCol.addView(tvPkg);
