@@ -41,7 +41,7 @@ async function loadAuthenticatedDevice(deviceId, pairingCode) {
 }
 
 /**
- * Called by the managed Galaxy S8 launcher every ~20s and on resume.
+ * Called by the managed Study Kiosk launcher every ~20s and on resume.
  */
 app.post('/api/device/sync', async (req, res) => {
   try {

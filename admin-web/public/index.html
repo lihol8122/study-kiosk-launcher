@@ -142,7 +142,7 @@
     <div id="guestCard" class="card">
       <h2 style="font-size:17px; margin-bottom:8px;">관리자 로그인</h2>
       <p class="muted" style="font-size:14px; line-height:1.6; margin-bottom:14px;">
-        내 폰이나 PC에서 Google 계정으로 로그인하면 연결된 학습 기기(갤럭시 S8)의
+        내 폰이나 PC에서 Google 계정으로 로그인하면 연결된 학습 기기의
         완전 잠금, 허용 앱, 사용 시간 제한·연장, 원격 메시지, 취침 잠금을 실시간으로 제어할 수 있습니다.
       </p>
       <button id="btnHeroSignIn" class="btn">Sign in with Google</button>
@@ -165,7 +165,7 @@
 
         <div id="newDeviceForm" class="hidden" style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px;">
           <div class="row">
-            <input id="inputDeviceName" class="input" style="flex:1;" placeholder="기기 이름 (예: 갤럭시 S8)" value="갤럭시 S8" maxlength="40" />
+            <input id="inputDeviceName" class="input" style="flex:1;" placeholder="기기 이름 (예: 학습 기기)" value="학습 기기" maxlength="40" />
             <button id="btnCreateDevice" class="btn btn-green btn-sm">생성</button>
           </div>
         </div>
@@ -264,8 +264,8 @@
     btnCreateDevice.onclick = async () => {
       const user = auth.currentUser;
       if (!user) return;
-      const name = (inputDeviceName.value || '갤럭시 S8').trim().slice(0, 40);
-      const deviceId = 'S8-' + randCode(4);
+      const name = (inputDeviceName.value || '학습 기기').trim().slice(0, 40);
+      const deviceId = 'DEV-' + randCode(4);
       const pairingCode = randCode(6);
       try {
         await setDoc(doc(db, 'devices', deviceId), {

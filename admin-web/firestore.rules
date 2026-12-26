@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// Collection devices (ID: S8-XXXX, 4-32 chars) -> fields:
+// Collection devices (ID: DEV-XXXX, 4-32 chars) -> fields:
 //   ownerId: string (required, immutable, == request.auth.uid, size <= 128)
 //   deviceName: string (required, size 1..80)
 //   pairingCode: string (required, immutable, size 4..16)

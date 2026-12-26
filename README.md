@@ -1,6 +1,6 @@
 # 학습 런처 (Study Kiosk Launcher)
 
-안드로이드 기기(갤럭시 S8 등)를 **지정한 앱만 실행 가능하고 외부 하이퍼링크는 차단되는** 학습 전용 기기로 만들어주는 Device Owner 키오스크 런처입니다.
+안드로이드 기기를 **지정한 앱만 실행 가능하고 외부 하이퍼링크는 차단되는** 학습 전용 기기로 만들어주는 Device Owner 키오스크 런처입니다.
 
 ## 주요 기능
 - **📱 화이트리스트 전용 홈 화면**: 관리자가 체크한 앱 아이콘만 깔끔한 그리드로 표시됩니다.
@@ -22,7 +22,11 @@
 cd E:\workspace
 git clone https://github.com/lihol8122/study-kiosk-launcher.git
 cd study-kiosk-launcher
-.\install_s8.bat
+# 학습 기기용 (학습 런처 + 영어/백과사전 + 완전 잠금)
+.\install.bat
+
+# 관리자 폰용 (런처 관리자 앱만 설치)
+.\install_admin.bat
 ```
 
 ## 비밀번호(PIN) 분실 시 ADB로 리셋
