@@ -333,11 +333,13 @@ public class MainActivity extends Activity {
 
         if (isOwner) {
             items.add(isLocked ? "🔓 잠금 일시 해제 (관리자 모드)" : "🔒 완전 잠금 다시 켜기");
+            items.add("🏠 원래 런처로 나가기");
             items.add("⌨️ 키보드 설정 (쿼티 / 천지인)");
             items.add("📶 Wi-Fi 설정 열기");
             items.add("🔑 관리자 PIN 번호 변경");
             items.add("⚠️ Device Owner 해제 (앱 삭제 준비)");
         } else {
+            items.add("🏠 원래 런처로 나가기");
             items.add("⌨️ 키보드 설정 (쿼티 / 천지인)");
             items.add("📋 완전 잠금(Device Owner) ADB 명령어 보기");
             items.add("📶 Wi-Fi 설정 열기");
@@ -374,6 +376,8 @@ public class MainActivity extends Activity {
                             Toast.makeText(MainActivity.this,
                                     "완전 잠금 모드가 활성화되었습니다.",
                                     Toast.LENGTH_SHORT).show();
+                        } else if (selected.startsWith("🏠")) {
+                            exitToSystemLauncher(isOwner);
                         } else if (selected.startsWith("⌨️")) {
                             openKeyboardSettings(isOwner);
                         } else if (selected.startsWith("📶")) {
@@ -393,6 +397,38 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("닫기", null)
                 .show();
+    }
+
+    private void exitToSystemLauncher(boolean isOwner) {
+        if (isOwner) {
+            kioskManager.disableKioskMode(MainActivity.this);
+            updateBadges();
+        }
+        try {
+            PackageManager pm = getPackageManager();
+            Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+            homeIntent.addCategory(Intent.CATEGORY_HOME);
+            List<ResolveInfo> launchers = pm.queryIntentActivities(homeIntent, 0);
+            String myPkg = getPackageName();
+            for (ResolveInfo ri : launchers) {
+                if (ri.activityInfo != null && !myPkg.equals(ri.activityInfo.packageName)) {
+                    Intent launch = new Intent(Intent.ACTION_MAIN);
+                    launch.addCategory(Intent.CATEGORY_HOME);
+                    launch.setComponent(new ComponentName(
+                            ri.activityInfo.packageName, ri.activityInfo.name));
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(launch);
+                    finish();
+                    return;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+        } catch (Exception ignored) {
+        }
+        finish();
     }
 
     private void showAppPickerDialog() {
