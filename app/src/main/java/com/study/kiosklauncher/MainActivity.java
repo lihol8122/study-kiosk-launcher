@@ -92,6 +92,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        TimerReceiver.cancelTimers(this);
+        kioskManager.stopTimedSessionAndDeduct();
+
         if (kioskManager.isDeviceOwner() && kioskManager.isKioskEnabledPref()) {
             kioskManager.enableKioskMode(this);
         }
@@ -131,7 +134,7 @@ public class MainActivity extends Activity {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 if (position >= 0 && position < allowedApps.size()) {
-                    launchApp(allowedApps.get(position).packageName);
+                    launchApp(allowedApps.get(position));
                 }
             }
         });
@@ -254,18 +257,60 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void launchApp(String packageName) {
+    private void launchApp(final AppEntry app) {
+        int dailyMin = kioskManager.getAppLimitMinutes(app.packageName);
+        int sessionMin = kioskManager.getSessionLimitMinutes(app.packageName);
+
+        if (dailyMin > 0 && kioskManager.isAppTimeExpired(app.packageName)) {
+            new AlertDialog.Builder(this)
+                    .setTitle(app.label + " 오늘 사용 시간 종료")
+                    .setMessage("설정된 일일 총 사용 시간이 모두 끝났습니다.\n필요한 경우 관리자 PIN을 입력해 시간을 연장할 수 있습니다.")
+                    .setPositiveButton("시간 연장 (관리자 PIN)", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            promptPinForAction(new Runnable() {
+                                @Override
+                                public void run() {
+                                    showAppTimerConfigDialog(app);
+                                }
+                            });
+                        }
+                    })
+                    .setNegativeButton("닫기", null)
+                    .show();
+            return;
+        }
+
+        if (dailyMin > 0 || sessionMin > 0) {
+            long effectiveMs = kioskManager.getEffectiveLaunchMs(app.packageName);
+            kioskManager.startTimedSession(app.packageName);
+            TimerReceiver.scheduleTimers(this, app.packageName, app.label, effectiveMs);
+        }
+
         try {
-            Intent launchIntent = getPackageManager().getLaunchIntentForPackage(packageName);
+            Intent launchIntent = getPackageManager().getLaunchIntentForPackage(app.packageName);
             if (launchIntent != null) {
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(launchIntent);
             } else {
+                TimerReceiver.cancelTimers(this);
+                kioskManager.stopTimedSessionAndDeduct();
                 Toast.makeText(this, "앱을 실행할 수 없습니다.", Toast.LENGTH_SHORT).show();
             }
         } catch (Exception e) {
+            TimerReceiver.cancelTimers(this);
+            kioskManager.stopTimedSessionAndDeduct();
             Toast.makeText(this, "실행 중 오류가 발생했습니다.", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private String formatRemaining(long ms) {
+        long totalSec = Math.max(0L, ms / 1000L);
+        long min = totalSec / 60L;
+        long sec = totalSec % 60L;
+        if (min > 0 && sec > 0) return min + "분 " + sec + "초";
+        if (min > 0) return min + "분";
+        return sec + "초";
     }
 
     private class AppGridAdapter extends BaseAdapter {
@@ -294,8 +339,34 @@ public class MainActivity extends Activity {
             AppEntry app = allowedApps.get(position);
             ImageView ivIcon = v.findViewById(R.id.ivAppIcon);
             TextView tvLabel = v.findViewById(R.id.tvAppLabel);
+            TextView tvTimer = v.findViewById(R.id.tvAppTimer);
             ivIcon.setImageDrawable(app.icon);
             tvLabel.setText(app.label);
+
+            int dailyMin = kioskManager.getAppLimitMinutes(app.packageName);
+            int sessionMin = kioskManager.getSessionLimitMinutes(app.packageName);
+            if (dailyMin > 0) {
+                tvTimer.setVisibility(View.VISIBLE);
+                if (kioskManager.isAppTimeExpired(app.packageName)) {
+                    tvTimer.setText("🔒 시간 종료");
+                    tvTimer.setTextColor(Color.parseColor("#DC2626"));
+                    ivIcon.setAlpha(0.45f);
+                } else {
+                    long remMs = kioskManager.getRemainingMs(app.packageName);
+                    String prefix = sessionMin > 0 ? "⏱ " + sessionMin + "분/" : "⏱ ";
+                    tvTimer.setText(prefix + formatRemaining(remMs));
+                    tvTimer.setTextColor(Color.parseColor("#2563EB"));
+                    ivIcon.setAlpha(1.0f);
+                }
+            } else if (sessionMin > 0) {
+                tvTimer.setVisibility(View.VISIBLE);
+                tvTimer.setText("⏱ 1회 " + sessionMin + "분");
+                tvTimer.setTextColor(Color.parseColor("#2563EB"));
+                ivIcon.setAlpha(1.0f);
+            } else {
+                tvTimer.setVisibility(View.GONE);
+                ivIcon.setAlpha(1.0f);
+            }
             return v;
         }
     }
@@ -303,6 +374,15 @@ public class MainActivity extends Activity {
     // ==================== Admin PIN & Menu ====================
 
     private void showAdminPinDialog() {
+        promptPinForAction(new Runnable() {
+            @Override
+            public void run() {
+                showAdminMenuDialog();
+            }
+        });
+    }
+
+    private void promptPinForAction(final Runnable onVerified) {
         final EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         input.setHint("관리자 PIN 입력 (초기값: 1234)");
@@ -316,7 +396,7 @@ public class MainActivity extends Activity {
                     public void onClick(DialogInterface dialog, int which) {
                         String pin = input.getText().toString().trim();
                         if (kioskManager.verifyPin(pin)) {
-                            showAdminMenuDialog();
+                            onVerified.run();
                         } else {
                             Toast.makeText(MainActivity.this, "PIN 번호가 일치하지 않습니다.", Toast.LENGTH_SHORT).show();
                         }
@@ -334,6 +414,7 @@ public class MainActivity extends Activity {
 
         final List<String> items = new ArrayList<>();
         items.add("📱 허용할 앱 선택 (" + allowedCount + "개 허용됨)");
+        items.add("⏱️ 앱별 시간 제한 / 연장");
         items.add(linkBlocked ? "🚫 외부 하이퍼링크 차단: 켜짐 (눌러서 끄기)" : "🔗 외부 하이퍼링크 차단: 꺼짐 (눌러서 켜기)");
 
         if (isOwner) {
@@ -361,6 +442,8 @@ public class MainActivity extends Activity {
                         String selected = items.get(which);
                         if (selected.startsWith("📱")) {
                             showAppPickerDialog();
+                        } else if (selected.startsWith("⏱️")) {
+                            showTimerAppListDialog();
                         } else if (selected.startsWith("🚫") || selected.startsWith("🔗")) {
                             boolean next = !linkBlocked;
                             kioskManager.setLinkBlockingEnabled(next);
@@ -442,6 +525,153 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         finish();
+    }
+
+    private void showTimerAppListDialog() {
+        if (allowedApps.isEmpty()) {
+            Toast.makeText(this, "먼저 '허용할 앱 선택'에서 앱을 추가해 주세요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] rows = new String[allowedApps.size()];
+        for (int i = 0; i < allowedApps.size(); i++) {
+            AppEntry app = allowedApps.get(i);
+            int dailyMin = kioskManager.getAppLimitMinutes(app.packageName);
+            int sessionMin = kioskManager.getSessionLimitMinutes(app.packageName);
+            String sessionStr = sessionMin > 0 ? "1회 " + sessionMin + "분" : "1회 무제한";
+            String dailyStr = dailyMin > 0
+                    ? "총 " + dailyMin + "분 (남음 " + formatRemaining(kioskManager.getRemainingMs(app.packageName)) + ")"
+                    : "총 무제한";
+            rows[i] = app.label + "\n" + sessionStr + " · " + dailyStr;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("시간 제한 설정 / 연장할 앱 선택")
+                .setItems(rows, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        showAppTimerConfigDialog(allowedApps.get(which));
+                    }
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    private void showAppTimerConfigDialog(final AppEntry app) {
+        final int dailyLimit = kioskManager.getAppLimitMinutes(app.packageName);
+        final int sessionLimit = kioskManager.getSessionLimitMinutes(app.packageName);
+        final List<String> opts = new ArrayList<>();
+        if (dailyLimit > 0) {
+            opts.add("➕ 일일 총 시간 +5분 연장");
+            opts.add("➕ 일일 총 시간 +10분 연장");
+            opts.add("➕ 일일 총 시간 +30분 연장");
+            opts.add("🔄 오늘 사용 시간 초기화 (" + dailyLimit + "분)");
+        }
+        opts.add("⏳ 1회 연속 사용 시간 설정 (현재: " + (sessionLimit > 0 ? sessionLimit + "분" : "무제한") + ")");
+        opts.add("📅 일일 총 사용 시간 설정 (현재: " + (dailyLimit > 0 ? dailyLimit + "분" : "무제한") + ")");
+
+        String title = app.label + (dailyLimit > 0
+                ? " (남음: " + formatRemaining(kioskManager.getRemainingMs(app.packageName)) + ")"
+                : "");
+
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(opts.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String choice = opts.get(which);
+                        if (choice.startsWith("➕ 일일 총 시간 +5분")) {
+                            kioskManager.extendAppTimeMinutes(app.packageName, 5);
+                        } else if (choice.startsWith("➕ 일일 총 시간 +10분")) {
+                            kioskManager.extendAppTimeMinutes(app.packageName, 10);
+                        } else if (choice.startsWith("➕ 일일 총 시간 +30분")) {
+                            kioskManager.extendAppTimeMinutes(app.packageName, 30);
+                        } else if (choice.startsWith("🔄")) {
+                            kioskManager.resetAppTimeToday(app.packageName);
+                        } else if (choice.startsWith("⏳")) {
+                            showMinutesPickerDialog(app, true);
+                            return;
+                        } else if (choice.startsWith("📅")) {
+                            showMinutesPickerDialog(app, false);
+                            return;
+                        }
+                        kioskManager.updateLockTaskWhitelist();
+                        loadAllowedApps();
+                        Toast.makeText(MainActivity.this, app.label + " 시간 설정이 반영되었습니다.", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    private void showMinutesPickerDialog(final AppEntry app, final boolean isSessionLimit) {
+        final int[] presets = isSessionLimit
+                ? new int[]{0, 1, 2, 3, 5, 10, 15, 20, 30}
+                : new int[]{0, 5, 10, 15, 20, 30, 45, 60, 90, 120};
+        final String[] labels = new String[presets.length + 1];
+        for (int i = 0; i < presets.length; i++) {
+            labels[i] = presets[i] == 0 ? "♾️ 무제한" : presets[i] + "분";
+        }
+        labels[presets.length] = "⌨️ 직접 입력 (분)";
+
+        new AlertDialog.Builder(this)
+                .setTitle(app.label + (isSessionLimit ? " · 1회 연속 사용 시간" : " · 일일 총 사용 시간"))
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == presets.length) {
+                            showCustomMinutesInput(app, isSessionLimit);
+                            return;
+                        }
+                        int min = presets[which];
+                        if (isSessionLimit) {
+                            kioskManager.setSessionLimitMinutes(app.packageName, min);
+                        } else {
+                            kioskManager.setAppLimitMinutes(app.packageName, min);
+                        }
+                        kioskManager.updateLockTaskWhitelist();
+                        loadAllowedApps();
+                        Toast.makeText(MainActivity.this,
+                                app.label + (isSessionLimit ? " 1회 연속 " : " 일일 총 ")
+                                        + (min == 0 ? "무제한" : min + "분") + " 설정됨",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void showCustomMinutesInput(final AppEntry app, final boolean isSessionLimit) {
+        final EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setHint("분 단위 숫자 입력 (예: 7)");
+        input.setPadding(dp(20), dp(14), dp(20), dp(14));
+
+        new AlertDialog.Builder(this)
+                .setTitle(isSessionLimit ? "1회 연속 사용 시간 (분)" : "일일 총 사용 시간 (분)")
+                .setView(input)
+                .setPositiveButton("저장", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String raw = input.getText().toString().trim();
+                        if (raw.isEmpty()) return;
+                        try {
+                            int min = Integer.parseInt(raw);
+                            if (isSessionLimit) {
+                                kioskManager.setSessionLimitMinutes(app.packageName, min);
+                            } else {
+                                kioskManager.setAppLimitMinutes(app.packageName, min);
+                            }
+                            kioskManager.updateLockTaskWhitelist();
+                            loadAllowedApps();
+                            Toast.makeText(MainActivity.this,
+                                    app.label + " " + (min <= 0 ? "무제한" : min + "분") + " 설정됨",
+                                    Toast.LENGTH_SHORT).show();
+                        } catch (NumberFormatException e) {
+                            Toast.makeText(MainActivity.this, "올바른 숫자를 입력해 주세요.", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton("취소", null)
+                .show();
     }
 
     private void showAppPickerDialog() {

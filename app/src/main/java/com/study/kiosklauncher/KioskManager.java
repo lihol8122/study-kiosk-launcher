@@ -8,18 +8,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.net.Uri;
 import android.os.Build;
 import android.os.UserManager;
 import android.provider.Settings;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayList;
-import java.util.Collections;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
-import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 public class KioskManager {
@@ -29,6 +28,8 @@ public class KioskManager {
     private static final String KEY_KIOSK_ACTIVE = "kiosk_active";
     private static final String KEY_ALLOWED_APPS = "allowed_packages";
     private static final String KEY_BLOCK_LINKS = "block_links_active";
+    private static final String KEY_ACTIVE_PKG = "timer_active_pkg";
+    private static final String KEY_ACTIVE_START_MS = "timer_active_start_ms";
     private static final String DEFAULT_PIN = "1234";
 
     private static final String[] USER_RESTRICTIONS = new String[]{
@@ -97,23 +98,132 @@ public class KioskManager {
         prefs.edit().putStringSet(KEY_ALLOWED_APPS, new HashSet<>(packages)).apply();
     }
 
-    public void enableKioskMode(Activity activity) {
-        setKioskEnabledPref(true);
-        if (!isDeviceOwner()) {
-            return;
+    // ==================== App Time Limit & Extension ====================
+
+    private String todayKey() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    public int getAppLimitMinutes(String pkg) {
+        return prefs.getInt("limit_min_" + pkg, 0); // 0 = unlimited (daily total)
+    }
+
+    public void setAppLimitMinutes(String pkg, int minutes) {
+        SharedPreferences.Editor ed = prefs.edit();
+        ed.putInt("limit_min_" + pkg, Math.max(0, minutes));
+        if (minutes <= 0) {
+            ed.remove("rem_ms_" + pkg);
+            ed.remove("rem_date_" + pkg);
+        } else {
+            ed.putLong("rem_ms_" + pkg, minutes * 60_000L);
+            ed.putString("rem_date_" + pkg, todayKey());
         }
+        ed.apply();
+    }
+
+    public int getSessionLimitMinutes(String pkg) {
+        return prefs.getInt("session_limit_min_" + pkg, 0); // 0 = unlimited (single session)
+    }
+
+    public void setSessionLimitMinutes(String pkg, int minutes) {
+        prefs.edit().putInt("session_limit_min_" + pkg, Math.max(0, minutes)).apply();
+    }
+
+    public long getEffectiveLaunchMs(String pkg) {
+        int dailyMin = getAppLimitMinutes(pkg);
+        int sessionMin = getSessionLimitMinutes(pkg);
+        long dailyMs = dailyMin > 0 ? getRemainingMs(pkg) : Long.MAX_VALUE;
+        long sessionMs = sessionMin > 0 ? sessionMin * 60_000L : Long.MAX_VALUE;
+        return Math.min(dailyMs, sessionMs);
+    }
+
+    public long getRemainingMs(String pkg) {
+        int limitMin = getAppLimitMinutes(pkg);
+        if (limitMin <= 0) return Long.MAX_VALUE;
+
+        String today = todayKey();
+        String savedDate = prefs.getString("rem_date_" + pkg, "");
+        if (!today.equals(savedDate)) {
+            long resetMs = limitMin * 60_000L;
+            prefs.edit()
+                    .putLong("rem_ms_" + pkg, resetMs)
+                    .putString("rem_date_" + pkg, today)
+                    .apply();
+            return resetMs;
+        }
+        return Math.max(0L, prefs.getLong("rem_ms_" + pkg, limitMin * 60_000L));
+    }
+
+    public void setRemainingMs(String pkg, long ms) {
+        prefs.edit()
+                .putLong("rem_ms_" + pkg, Math.max(0L, ms))
+                .putString("rem_date_" + pkg, todayKey())
+                .apply();
+    }
+
+    public void extendAppTimeMinutes(String pkg, int extraMinutes) {
+        long current = getRemainingMs(pkg);
+        if (current == Long.MAX_VALUE) return;
+        setRemainingMs(pkg, current + extraMinutes * 60_000L);
+    }
+
+    public void resetAppTimeToday(String pkg) {
+        int limitMin = getAppLimitMinutes(pkg);
+        if (limitMin > 0) {
+            setRemainingMs(pkg, limitMin * 60_000L);
+        }
+    }
+
+    public boolean isAppTimeExpired(String pkg) {
+        return getAppLimitMinutes(pkg) > 0 && getRemainingMs(pkg) <= 0L;
+    }
+
+    public void startTimedSession(String pkg) {
+        prefs.edit()
+                .putString(KEY_ACTIVE_PKG, pkg)
+                .putLong(KEY_ACTIVE_START_MS, System.currentTimeMillis())
+                .apply();
+    }
+
+    public String getActiveTimedPkg() {
+        return prefs.getString(KEY_ACTIVE_PKG, null);
+    }
+
+    public void stopTimedSessionAndDeduct() {
+        String activePkg = prefs.getString(KEY_ACTIVE_PKG, null);
+        long startMs = prefs.getLong(KEY_ACTIVE_START_MS, 0L);
+        prefs.edit()
+                .remove(KEY_ACTIVE_PKG)
+                .remove(KEY_ACTIVE_START_MS)
+                .apply();
+
+        if (activePkg != null && startMs > 0L && getAppLimitMinutes(activePkg) > 0) {
+            long elapsed = Math.max(0L, System.currentTimeMillis() - startMs);
+            long rem = getRemainingMs(activePkg);
+            if (rem != Long.MAX_VALUE) {
+                setRemainingMs(activePkg, Math.max(0L, rem - elapsed));
+            }
+        }
+    }
+
+    // ==================== Kiosk / Device Owner ====================
+
+    public void updateLockTaskWhitelist() {
+        if (!isDeviceOwner() || !isKioskEnabledPref()) return;
         try {
             String pkg = context.getPackageName();
-
-            // Build LockTask whitelist: launcher + allowed apps + default keyboard
             Set<String> allowed = getAllowedPackages();
             Set<String> lockPackages = new LinkedHashSet<>();
             lockPackages.add(pkg);
-            lockPackages.addAll(allowed);
 
-            // Include Samsung Pay framework/auth helpers if Samsung Pay is whitelisted
-            if (allowed.contains("com.samsung.android.spay")
-                    || allowed.contains("com.samsung.android.spaymini")) {
+            for (String appPkg : allowed) {
+                if (!isAppTimeExpired(appPkg)) {
+                    lockPackages.add(appPkg);
+                }
+            }
+
+            if (lockPackages.contains("com.samsung.android.spay")
+                    || lockPackages.contains("com.samsung.android.spaymini")) {
                 lockPackages.add("com.samsung.android.spayfw");
                 lockPackages.add("com.osp.app.signin");
                 lockPackages.add("com.samsung.android.authfw");
@@ -126,6 +236,18 @@ public class KioskManager {
             }
 
             dpm.setLockTaskPackages(adminComponent, lockPackages.toArray(new String[0]));
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void enableKioskMode(Activity activity) {
+        setKioskEnabledPref(true);
+        if (!isDeviceOwner()) {
+            return;
+        }
+        try {
+            String pkg = context.getPackageName();
+            updateLockTaskWhitelist();
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 dpm.setLockTaskFeatures(adminComponent, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS);
@@ -144,7 +266,6 @@ public class KioskManager {
                 }
             }
 
-            // Set this launcher as the persistent default Home screen
             IntentFilter homeFilter = new IntentFilter(Intent.ACTION_MAIN);
             homeFilter.addCategory(Intent.CATEGORY_HOME);
             homeFilter.addCategory(Intent.CATEGORY_DEFAULT);
@@ -154,7 +275,6 @@ public class KioskManager {
                     new ComponentName(pkg, MainActivity.class.getName())
             );
 
-            // Apply or clear global hyperlink blocking
             applyLinkBlockingPolicy();
 
             if (!isInLockTaskMode()) {
@@ -174,7 +294,6 @@ public class KioskManager {
         } catch (Exception ignored) {
         }
 
-        // Re-apply Home launcher preference if kiosk is active
         if (isKioskEnabledPref()) {
             try {
                 IntentFilter homeFilter = new IntentFilter(Intent.ACTION_MAIN);
@@ -190,7 +309,6 @@ public class KioskManager {
         }
 
         if (block) {
-            // Pin LinkBlockerActivity as persistent default handler for http & https
             for (String scheme : new String[]{"http", "https"}) {
                 try {
                     IntentFilter webFilter = new IntentFilter(Intent.ACTION_VIEW);
@@ -206,7 +324,6 @@ public class KioskManager {
                 }
             }
 
-            // Hide known browsers unless explicitly whitelisted
             Set<String> allowed = getAllowedPackages();
             for (String browserPkg : KNOWN_BROWSERS) {
                 if (!allowed.contains(browserPkg)) {
@@ -217,7 +334,6 @@ public class KioskManager {
                 }
             }
         } else {
-            // Restore hidden browsers
             for (String browserPkg : KNOWN_BROWSERS) {
                 try {
                     dpm.setApplicationHidden(adminComponent, browserPkg, false);
@@ -255,7 +371,6 @@ public class KioskManager {
             dpm.clearPackagePersistentPreferredActivities(adminComponent, context.getPackageName());
             dpm.setLockTaskPackages(adminComponent, new String[]{});
 
-            // Restore hidden browsers when unlocked
             for (String browserPkg : KNOWN_BROWSERS) {
                 try {
                     dpm.setApplicationHidden(adminComponent, browserPkg, false);
