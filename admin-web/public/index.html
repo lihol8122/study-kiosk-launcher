@@ -301,6 +301,16 @@
     }
 
     const searchQueries = {};
+    const allowedOnlyFilter = {};
+    const collapsedDevices = (() => {
+      try { return JSON.parse(localStorage.getItem('collapsedDevices') || '{}'); }
+      catch { return {}; }
+    })();
+
+    function saveCollapsedDevices() {
+      try { localStorage.setItem('collapsedDevices', JSON.stringify(collapsedDevices)); }
+      catch {}
+    }
 
     function renderDevices(docs) {
       const savedScrollY = window.scrollY;
@@ -317,6 +327,7 @@
       for (const d of docs) {
         const data = d.data();
         const id = d.id;
+        const isCollapsed = Boolean(collapsedDevices[id]);
         const card = document.createElement('div');
         card.className = 'card';
 
@@ -327,22 +338,25 @@
 
         const apps = Array.isArray(data.apps) ? data.apps : [];
         const q = (searchQueries[id] || '').toLowerCase();
+        const onlyAllowed = Boolean(allowedOnlyFilter[id]);
         const filtered = apps
-          .filter(a => !q || (a.label || '').toLowerCase().includes(q) || (a.packageName || '').toLowerCase().includes(q))
+          .filter(a => (!onlyAllowed || a.allowed) && (!q || (a.label || '').toLowerCase().includes(q) || (a.packageName || '').toLowerCase().includes(q)))
           .sort((a, b) => (b.allowed ? 1 : 0) - (a.allowed ? 1 : 0) || (b.usedSec || 0) - (a.usedSec || 0) || (a.label || '').localeCompare(b.label || ''));
 
         card.innerHTML = `
-          <div class="row" style="margin-bottom:8px;">
-            <div>
+          <div class="row" style="margin-bottom:${isCollapsed ? '0' : '8px'};">
+            <div style="cursor:pointer; flex:1;" data-toggle-collapse="${id}">
               <div style="font-size:17px; font-weight:700;">${escapeHtml(data.deviceName || id)}</div>
               <div class="muted">${escapeHtml(statusLine)}</div>
             </div>
             <div style="display:flex; gap:6px; align-items:center;">
               <span class="badge ${data.kioskLocked ? 'badge-ok' : 'badge-warn'}">${data.kioskLocked ? '🔒 잠금 중' : '🔓 잠금 해제됨'}</span>
+              <button class="btn btn-outline btn-sm" data-toggle-collapse-btn="${id}">${isCollapsed ? '▼ 펼치기' : '▲ 접기'}</button>
               <button class="btn btn-outline btn-sm" data-del="${id}">삭제</button>
             </div>
           </div>
 
+          <div data-body="${id}" class="${isCollapsed ? 'hidden' : ''}">
           <div class="pair-box">
             <div><b>폰 / 관리자 APK 연결 정보</b></div>
             <div>서버 주소: <span class="code">${escapeHtml(window.location.origin)}</span></div>
@@ -362,7 +376,7 @@
           <!-- Remote Message & PIN Change -->
           <div class="sub-box">
             <div class="row" style="gap:8px; margin-bottom:8px;">
-              <input class="input" style="flex:1; padding:7px 10px; font-size:13px;" placeholder="구형폰 화면에 띄울 알림 메시지..." data-msg-input="${id}" />
+              <input class="input" style="flex:1; padding:7px 10px; font-size:13px;" placeholder="학습 기기 화면에 띄울 알림 메시지..." data-msg-input="${id}" />
               <button class="btn btn-sm" data-send-msg="${id}">💬 알림 보내기</button>
             </div>
             <div class="row" style="gap:8px;">
@@ -382,10 +396,17 @@
           <div style="margin-top:14px;">
             <div class="row" style="margin-bottom:8px;">
               <b style="font-size:14px;">앱 허용 · 오늘 사용 시간 (${apps.filter(a => a.allowed).length}개 허용됨)</b>
-              <input class="input" style="max-width:200px; padding:6px 10px; font-size:13px;" placeholder="앱 검색..." value="${escapeHtml(searchQueries[id] || '')}" data-search="${id}" />
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <label class="muted" style="display:flex; align-items:center; gap:4px; cursor:pointer;">
+                  <input type="checkbox" ${allowedOnlyFilter[id] ? 'checked' : ''} data-allowed-only="${id}" />
+                  허용 앱만
+                </label>
+                <input class="input" style="max-width:160px; padding:6px 10px; font-size:13px;" placeholder="앱 검색..." value="${escapeHtml(searchQueries[id] || '')}" data-search="${id}" />
+              </div>
             </div>
             ${apps.length === 0 ? '<div class="muted" style="padding:12px 0;">폰에서 원격 관리 연결 및 동기화를 1회 실행하면 설치된 앱 목록이 표시됩니다.</div>' : ''}
-            <div data-applist="${id}"></div>
+            <div data-applist="${id}" style="max-height:360px; overflow-y:auto; padding-right:4px;"></div>
+          </div>
           </div>
         `;
 
@@ -428,6 +449,19 @@
           `;
           appListEl.appendChild(itemEl);
         }
+
+        const toggleCollapse = () => {
+          collapsedDevices[id] = !collapsedDevices[id];
+          saveCollapsedDevices();
+          const bodyEl = card.querySelector(`[data-body="${id}"]`);
+          const btnEl = card.querySelector(`[data-toggle-collapse-btn="${id}"]`);
+          const headerRow = card.querySelector('.row');
+          if (bodyEl) bodyEl.classList.toggle('hidden', collapsedDevices[id]);
+          if (btnEl) btnEl.textContent = collapsedDevices[id] ? '▼ 펼치기' : '▲ 접기';
+          if (headerRow) headerRow.style.marginBottom = collapsedDevices[id] ? '0' : '8px';
+        };
+        card.querySelector(`[data-toggle-collapse="${id}"]`).onclick = toggleCollapse;
+        card.querySelector(`[data-toggle-collapse-btn="${id}"]`).onclick = toggleCollapse;
 
         card.querySelector(`[data-del="${id}"]`).onclick = async () => {
           if (!confirm('이 기기를 목록에서 삭제하시겠습니까?')) return;
@@ -482,6 +516,14 @@
             alert('원격 PIN 변경 명령을 전송했습니다.');
           } catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
         };
+
+        const allowedOnlyCb = card.querySelector(`[data-allowed-only="${id}"]`);
+        if (allowedOnlyCb) {
+          allowedOnlyCb.onchange = (e) => {
+            allowedOnlyFilter[id] = e.target.checked;
+            renderDevices(docs);
+          };
+        }
 
         const searchInput = card.querySelector(`[data-search="${id}"]`);
         searchInput.oninput = (e) => {
