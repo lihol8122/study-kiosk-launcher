@@ -410,19 +410,19 @@ public class MainActivity extends Activity {
                 tvTimer.setVisibility(View.VISIBLE);
                 if (kioskManager.isAppTimeExpired(app.packageName)) {
                     tvTimer.setText("🔒 시간 종료");
-                    tvTimer.setTextColor(Color.parseColor("#DC2626"));
+                    tvTimer.setTextColor(Color.parseColor("#F87171"));
                     ivIcon.setAlpha(0.45f);
                 } else {
                     long remMs = kioskManager.getRemainingMs(app.packageName);
                     String prefix = sessionMin > 0 ? "⏱ " + sessionMin + "분/" : "⏱ ";
                     tvTimer.setText(prefix + formatRemaining(remMs));
-                    tvTimer.setTextColor(Color.parseColor("#2563EB"));
+                    tvTimer.setTextColor(Color.parseColor("#60A5FA"));
                     ivIcon.setAlpha(1.0f);
                 }
             } else if (sessionMin > 0) {
                 tvTimer.setVisibility(View.VISIBLE);
                 tvTimer.setText("⏱ 1회 " + sessionMin + "분");
-                tvTimer.setTextColor(Color.parseColor("#2563EB"));
+                tvTimer.setTextColor(Color.parseColor("#60A5FA"));
                 ivIcon.setAlpha(1.0f);
             } else {
                 tvTimer.setVisibility(View.GONE);
@@ -822,6 +822,8 @@ public class MainActivity extends Activity {
 
         final EditText etFilter = new EditText(this);
         etFilter.setHint("앱 이름 또는 패키지명 검색...");
+        etFilter.setTextColor(Color.parseColor("#F1F5F9"));
+        etFilter.setHintTextColor(Color.parseColor("#64748B"));
         etFilter.setSingleLine(true);
         etFilter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         etFilter.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -902,14 +904,14 @@ public class MainActivity extends Activity {
 
                     tvName = new TextView(MainActivity.this);
                     tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                    tvName.setTextColor(Color.parseColor("#0F172A"));
+                    tvName.setTextColor(Color.parseColor("#F1F5F9"));
                     tvName.setMaxLines(1);
                     tvName.setTag("name");
                     textCol.addView(tvName);
 
                     tvPkg = new TextView(MainActivity.this);
                     tvPkg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                    tvPkg.setTextColor(Color.parseColor("#64748B"));
+                    tvPkg.setTextColor(Color.parseColor("#94A3B8"));
                     tvPkg.setMaxLines(1);
                     tvPkg.setTag("pkg");
                     textCol.addView(tvPkg);
