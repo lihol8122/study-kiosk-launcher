@@ -14,8 +14,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,10 +26,12 @@ import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -441,14 +446,14 @@ public class MainActivity extends Activity {
 
     private void showAppPickerDialog() {
         final List<AppEntry> allApps = queryAllLaunchableApps();
-        final Set<String> currentAllowed = kioskManager.getAllowedPackages();
+        final Set<String> selectedSet = new HashSet<>(kioskManager.getAllowedPackages());
 
         // Sort so currently allowed apps appear first
         Collections.sort(allApps, new Comparator<AppEntry>() {
             @Override
             public int compare(AppEntry a, AppEntry b) {
-                boolean aAllowed = currentAllowed.contains(a.packageName);
-                boolean bAllowed = currentAllowed.contains(b.packageName);
+                boolean aAllowed = selectedSet.contains(a.packageName);
+                boolean bAllowed = selectedSet.contains(b.packageName);
                 if (aAllowed != bAllowed) {
                     return aAllowed ? -1 : 1;
                 }
@@ -456,44 +461,171 @@ public class MainActivity extends Activity {
             }
         });
 
-        final String[] labels = new String[allApps.size()];
-        final boolean[] checked = new boolean[allApps.size()];
-        for (int i = 0; i < allApps.size(); i++) {
-            AppEntry app = allApps.get(i);
-            labels[i] = app.label + "\n(" + app.packageName + ")";
-            checked[i] = currentAllowed.contains(app.packageName);
-        }
+        final List<AppEntry> filteredApps = new ArrayList<>(allApps);
 
-        new AlertDialog.Builder(this)
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(16), dp(12), dp(16), dp(4));
+
+        final EditText etFilter = new EditText(this);
+        etFilter.setHint("앱 이름 또는 패키지명 검색...");
+        etFilter.setSingleLine(true);
+        etFilter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        etFilter.setPadding(dp(12), dp(10), dp(12), dp(10));
+        etFilter.setBackgroundResource(R.drawable.bg_app_tile);
+        LinearLayout.LayoutParams filterParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        filterParams.setMargins(0, 0, 0, dp(10));
+        etFilter.setLayoutParams(filterParams);
+        container.addView(etFilter);
+
+        ListView listView = new ListView(this);
+        LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(360));
+        listView.setLayoutParams(listParams);
+        container.addView(listView);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("허용할 앱 선택")
-                .setMultiChoiceItems(labels, checked, new DialogInterface.OnMultiChoiceClickListener() {
+                .setView(container)
+                .setPositiveButton("저장 (" + selectedSet.size() + "개)", new DialogInterface.OnClickListener() {
                     @Override
-                    public void onClick(DialogInterface dialog, int which, boolean isChecked) {
-                        checked[which] = isChecked;
-                    }
-                })
-                .setPositiveButton("저장", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        Set<String> nextAllowed = new HashSet<>();
-                        for (int i = 0; i < allApps.size(); i++) {
-                            if (checked[i]) {
-                                nextAllowed.add(allApps.get(i).packageName);
-                            }
-                        }
-                        kioskManager.setAllowedPackages(nextAllowed);
+                    public void onClick(DialogInterface d, int which) {
+                        kioskManager.setAllowedPackages(selectedSet);
                         if (kioskManager.isDeviceOwner() && kioskManager.isKioskEnabledPref()) {
                             kioskManager.enableKioskMode(MainActivity.this);
                         }
                         loadAllowedApps();
                         updateBadges();
                         Toast.makeText(MainActivity.this,
-                                nextAllowed.size() + "개 앱이 허용 목록에 저장되었습니다.",
+                                selectedSet.size() + "개 앱이 허용 목록에 저장되었습니다.",
                                 Toast.LENGTH_SHORT).show();
                     }
                 })
                 .setNegativeButton("취소", null)
-                .show();
+                .create();
+
+        final BaseAdapter pickerAdapter = new BaseAdapter() {
+            @Override
+            public int getCount() {
+                return filteredApps.size();
+            }
+
+            @Override
+            public Object getItem(int position) {
+                return filteredApps.get(position);
+            }
+
+            @Override
+            public long getItemId(int position) {
+                return position;
+            }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row;
+                ImageView ivIcon;
+                TextView tvName;
+                TextView tvPkg;
+                CheckBox cb;
+
+                if (convertView == null) {
+                    row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(4), dp(8), dp(4), dp(8));
+
+                    ivIcon = new ImageView(MainActivity.this);
+                    LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+                    iconParams.setMargins(0, 0, dp(10), 0);
+                    ivIcon.setLayoutParams(iconParams);
+                    ivIcon.setTag("icon");
+                    row.addView(ivIcon);
+
+                    LinearLayout textCol = new LinearLayout(MainActivity.this);
+                    textCol.setOrientation(LinearLayout.VERTICAL);
+                    textCol.setLayoutParams(new LinearLayout.LayoutParams(
+                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                    tvName = new TextView(MainActivity.this);
+                    tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                    tvName.setTextColor(Color.parseColor("#0F172A"));
+                    tvName.setMaxLines(1);
+                    tvName.setTag("name");
+                    textCol.addView(tvName);
+
+                    tvPkg = new TextView(MainActivity.this);
+                    tvPkg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                    tvPkg.setTextColor(Color.parseColor("#64748B"));
+                    tvPkg.setMaxLines(1);
+                    tvPkg.setTag("pkg");
+                    textCol.addView(tvPkg);
+
+                    row.addView(textCol);
+
+                    cb = new CheckBox(MainActivity.this);
+                    cb.setFocusable(false);
+                    cb.setClickable(false);
+                    cb.setTag("cb");
+                    row.addView(cb);
+                } else {
+                    row = (LinearLayout) convertView;
+                    ivIcon = row.findViewWithTag("icon");
+                    tvName = row.findViewWithTag("name");
+                    tvPkg = row.findViewWithTag("pkg");
+                    cb = row.findViewWithTag("cb");
+                }
+
+                AppEntry app = filteredApps.get(position);
+                ivIcon.setImageDrawable(app.icon);
+                tvName.setText(app.label);
+                tvPkg.setText(app.packageName);
+                cb.setChecked(selectedSet.contains(app.packageName));
+                return row;
+            }
+        };
+
+        listView.setAdapter(pickerAdapter);
+        listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                AppEntry app = filteredApps.get(position);
+                if (selectedSet.contains(app.packageName)) {
+                    selectedSet.remove(app.packageName);
+                } else {
+                    selectedSet.add(app.packageName);
+                }
+                pickerAdapter.notifyDataSetChanged();
+                android.widget.Button posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (posBtn != null) {
+                    posBtn.setText("저장 (" + selectedSet.size() + "개)");
+                }
+            }
+        });
+
+        etFilter.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                String q = s.toString().trim().toLowerCase(Locale.ROOT);
+                filteredApps.clear();
+                for (AppEntry app : allApps) {
+                    if (q.isEmpty()
+                            || app.label.toLowerCase(Locale.ROOT).contains(q)
+                            || app.packageName.toLowerCase(Locale.ROOT).contains(q)) {
+                        filteredApps.add(app);
+                    }
+                }
+                pickerAdapter.notifyDataSetChanged();
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {}
+        });
+
+        dialog.show();
     }
 
     private void openKeyboardSettings(boolean isOwner) {
