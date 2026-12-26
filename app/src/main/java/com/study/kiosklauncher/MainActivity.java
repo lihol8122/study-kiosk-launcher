@@ -624,6 +624,7 @@ public class MainActivity extends Activity {
             items.add("⌨️ 키보드 설정 (쿼티 / 천지인)");
             items.add("📶 Wi-Fi 설정 열기");
             items.add("📡 NFC 설정 열기 (교통카드)");
+            items.add("🖥️ 화면 설정 열기 (자동 꺼짐)");
             items.add("🔑 관리자 PIN 번호 변경");
             items.add("⚠️ Device Owner 해제 (앱 삭제 준비)");
         } else {
@@ -632,6 +633,7 @@ public class MainActivity extends Activity {
             items.add("📋 완전 잠금(Device Owner) ADB 명령어 보기");
             items.add("📶 Wi-Fi 설정 열기");
             items.add("📡 NFC 설정 열기 (교통카드)");
+            items.add("🖥️ 화면 설정 열기 (자동 꺼짐)");
             items.add("🔑 관리자 PIN 번호 변경");
         }
 
@@ -690,6 +692,12 @@ public class MainActivity extends Activity {
                                 updateBadges();
                             }
                             startActivity(new Intent(Settings.ACTION_NFC_SETTINGS));
+                        } else if (selected.startsWith("🖥️")) {
+                            if (isOwner) {
+                                kioskManager.disableKioskMode(MainActivity.this);
+                                updateBadges();
+                            }
+                            startActivity(new Intent(Settings.ACTION_DISPLAY_SETTINGS));
                         } else if (selected.startsWith("🔑")) {
                             showChangePinDialog();
                         } else if (selected.startsWith("📋")) {

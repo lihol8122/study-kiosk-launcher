@@ -382,6 +382,8 @@ public class KioskManager {
             try {
                 // Follow the device's original AOD and lockscreen settings
                 dpm.setKeyguardDisabled(adminComponent, false);
+                // Ensure auto screen-off respects phone's display timeout even when plugged into USB/charger
+                dpm.setGlobalSetting(adminComponent, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "0");
             } catch (Exception ignored) {
             }
 
