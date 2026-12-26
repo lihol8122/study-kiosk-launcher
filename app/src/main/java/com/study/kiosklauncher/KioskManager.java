@@ -106,9 +106,19 @@ public class KioskManager {
             String pkg = context.getPackageName();
 
             // Build LockTask whitelist: launcher + allowed apps + default keyboard
+            Set<String> allowed = getAllowedPackages();
             Set<String> lockPackages = new LinkedHashSet<>();
             lockPackages.add(pkg);
-            lockPackages.addAll(getAllowedPackages());
+            lockPackages.addAll(allowed);
+
+            // Include Samsung Pay framework/auth helpers if Samsung Pay is whitelisted
+            if (allowed.contains("com.samsung.android.spay")
+                    || allowed.contains("com.samsung.android.spaymini")) {
+                lockPackages.add("com.samsung.android.spayfw");
+                lockPackages.add("com.osp.app.signin");
+                lockPackages.add("com.samsung.android.authfw");
+                lockPackages.add("com.samsung.android.samsungpass");
+            }
 
             String imePkg = getDefaultImePackage();
             if (imePkg != null && !imePkg.isEmpty()) {
