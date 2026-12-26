@@ -355,6 +355,9 @@ public class MainActivity extends Activity {
     private void renderApps() {
         layoutAppList.removeAllViews();
         String q = etSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
+        List<JSONObject> allowedList = new ArrayList<>();
+        List<JSONObject> blockedList = new ArrayList<>();
+
         for (final JSONObject app : apps) {
             String label = app.optString("label", "");
             String pkg = app.optString("packageName", "");
@@ -362,61 +365,98 @@ public class MainActivity extends Activity {
                     && !pkg.toLowerCase(Locale.ROOT).contains(q)) {
                 continue;
             }
-
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(10), 0, dp(10));
-
-            LinearLayout col = new LinearLayout(this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView tvTitle = new TextView(this);
-            tvTitle.setText(label);
-            tvTitle.setTextColor(Color.parseColor("#F1F5F9"));
-            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-            col.addView(tvTitle);
-
-            int usedSec = app.optInt("usedSec", 0);
-            int dailyMin = app.optInt("dailyLimitMin", 0);
-            int sessionMin = app.optInt("sessionLimitMin", 0);
-            int remSec = app.optInt("remainingSec", -1);
-
-            StringBuilder info = new StringBuilder("⏱ 오늘 " + fmtSec(usedSec) + " 사용");
-            if (sessionMin > 0) info.append(" · 1회 ").append(sessionMin).append("분");
-            if (dailyMin > 0 && remSec >= 0) info.append(" · 남음 ").append(fmtSec(remSec));
-
-            TextView tvInfo = new TextView(this);
-            tvInfo.setText(info.toString());
-            tvInfo.setTextColor(Color.parseColor("#60A5FA"));
-            tvInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            col.addView(tvInfo);
-
-            col.setOnClickListener(v -> showAppControlDialog(app));
-            row.addView(col);
-
-            final CheckBox cb = new CheckBox(this);
-            cb.setChecked(app.optBoolean("allowed", false));
-            cb.setOnCheckedChangeListener((CompoundButton buttonView, boolean isChecked) -> {
-                try {
-                    app.put("allowed", isChecked);
-                    JSONArray arr = new JSONArray();
-                    for (JSONObject o : apps) arr.put(o);
-                    updatePolicy(arr, null);
-                } catch (Exception ignored) {
-                }
-            });
-            row.addView(cb);
-
-            layoutAppList.addView(row);
-
-            View div = new View(this);
-            div.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
-            div.setBackgroundColor(Color.parseColor("#334155"));
-            layoutAppList.addView(div);
+            if (app.optBoolean("allowed", false)) {
+                allowedList.add(app);
+            } else {
+                blockedList.add(app);
+            }
         }
+
+        if (!allowedList.isEmpty()) {
+            addSectionHeader("✅ 허용된 앱 (" + allowedList.size() + "개)", "#6EE7B7");
+            for (JSONObject app : allowedList) {
+                addAppRow(app);
+            }
+        }
+        if (!blockedList.isEmpty()) {
+            addSectionHeader("⛔ 허용되지 않은 앱 (" + blockedList.size() + "개)", "#94A3B8");
+            for (JSONObject app : blockedList) {
+                addAppRow(app);
+            }
+        }
+    }
+
+    private void addSectionHeader(String title, String hexColor) {
+        TextView hdr = new TextView(this);
+        hdr.setText(title);
+        hdr.setTextColor(Color.parseColor(hexColor));
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setBackgroundColor(Color.parseColor("#0F172A"));
+        hdr.setPadding(dp(10), dp(7), dp(10), dp(7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(8), 0, dp(2));
+        hdr.setLayoutParams(lp);
+        layoutAppList.addView(hdr);
+    }
+
+    private void addAppRow(final JSONObject app) {
+        String label = app.optString("label", "");
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(10), 0, dp(10));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(label);
+        tvTitle.setTextColor(Color.parseColor("#F1F5F9"));
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(tvTitle);
+
+        int usedSec = app.optInt("usedSec", 0);
+        int dailyMin = app.optInt("dailyLimitMin", 0);
+        int sessionMin = app.optInt("sessionLimitMin", 0);
+        int remSec = app.optInt("remainingSec", -1);
+
+        StringBuilder info = new StringBuilder("⏱ 오늘 " + fmtSec(usedSec) + " 사용");
+        if (sessionMin > 0) info.append(" · 1회 ").append(sessionMin).append("분");
+        if (dailyMin > 0 && remSec >= 0) info.append(" · 남음 ").append(fmtSec(remSec));
+
+        TextView tvInfo = new TextView(this);
+        tvInfo.setText(info.toString());
+        tvInfo.setTextColor(Color.parseColor("#60A5FA"));
+        tvInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        col.addView(tvInfo);
+
+        col.setOnClickListener(v -> showAppControlDialog(app));
+        row.addView(col);
+
+        final CheckBox cb = new CheckBox(this);
+        cb.setChecked(app.optBoolean("allowed", false));
+        cb.setOnCheckedChangeListener((CompoundButton buttonView, boolean isChecked) -> {
+            try {
+                app.put("allowed", isChecked);
+                JSONArray arr = new JSONArray();
+                for (JSONObject o : apps) arr.put(o);
+                updatePolicy(arr, null);
+            } catch (Exception ignored) {
+            }
+        });
+        row.addView(cb);
+
+        layoutAppList.addView(row);
+
+        View div = new View(this);
+        div.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        div.setBackgroundColor(Color.parseColor("#334155"));
+        layoutAppList.addView(div);
     }
 
     private void showAppControlDialog(final JSONObject app) {

@@ -411,7 +411,17 @@
         `;
 
         const appListEl = card.querySelector(`[data-applist="${id}"]`);
-        for (const appItem of filtered) {
+        const allowedList = filtered.filter(a => a.allowed);
+        const blockedList = filtered.filter(a => !a.allowed);
+
+        const renderSectionHeader = (title, color, borderColor) => {
+          const hdr = document.createElement('div');
+          hdr.style.cssText = `font-size:12px; font-weight:700; color:${color}; padding:6px 10px; margin:8px 0 4px; background:#0f172a; border-left:3px solid ${borderColor}; border-radius:6px;`;
+          hdr.textContent = title;
+          return hdr;
+        };
+
+        const renderAppRow = (appItem) => {
           const itemEl = document.createElement('div');
           itemEl.className = 'app-item';
           const usedText = `오늘 ${formatDurationSec(Number(appItem.usedSec || 0))} 사용`;
@@ -447,7 +457,20 @@
               </div>
             ` : ''}
           `;
-          appListEl.appendChild(itemEl);
+          return itemEl;
+        };
+
+        if (allowedList.length > 0) {
+          appListEl.appendChild(renderSectionHeader(`✅ 허용된 앱 (${allowedList.length}개)`, '#6ee7b7', '#10b981'));
+          for (const appItem of allowedList) {
+            appListEl.appendChild(renderAppRow(appItem));
+          }
+        }
+        if (blockedList.length > 0 && !onlyAllowed) {
+          appListEl.appendChild(renderSectionHeader(`⛔ 허용되지 않은 앱 (${blockedList.length}개)`, '#94a3b8', '#475569'));
+          for (const appItem of blockedList) {
+            appListEl.appendChild(renderAppRow(appItem));
+          }
         }
 
         const toggleCollapse = () => {
