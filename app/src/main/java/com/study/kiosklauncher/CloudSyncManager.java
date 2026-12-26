@@ -1,0 +1,216 @@
+package com.study.kiosklauncher;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class CloudSyncManager {
+
+    public static final String DEFAULT_SERVER_URL = "https://study-kiosk-admin-15362103157.asia-southeast1.run.app";
+
+    private static final String PREFS_NAME = "study_cloud_sync_prefs";
+    private static final String KEY_SERVER_URL = "server_url";
+    private static final String KEY_DEVICE_ID = "device_id";
+    private static final String KEY_PAIRING_CODE = "pairing_code";
+    private static final String KEY_LAST_NONCE = "last_nonce";
+
+    public static class AppSyncItem {
+        public String packageName;
+        public String label;
+    }
+
+    public interface SyncListener {
+        void onSyncSuccess(boolean kioskLocked, boolean linkBlocked, String commandNote);
+        void onSyncError(String message);
+    }
+
+    private final SharedPreferences prefs;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    public CloudSyncManager(Context context) {
+        this.prefs = context.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public String getServerUrl() {
+        String u = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL);
+        return (u == null || u.trim().isEmpty()) ? DEFAULT_SERVER_URL : u.trim();
+    }
+
+    public String getDeviceId() {
+        return prefs.getString(KEY_DEVICE_ID, "");
+    }
+
+    public String getPairingCode() {
+        return prefs.getString(KEY_PAIRING_CODE, "");
+    }
+
+    public boolean isConfigured() {
+        return !getDeviceId().isEmpty() && !getPairingCode().isEmpty();
+    }
+
+    public void saveCredentials(String serverUrl, String deviceId, String pairingCode) {
+        String cleanUrl = (serverUrl == null || serverUrl.trim().isEmpty())
+                ? DEFAULT_SERVER_URL : serverUrl.trim().replaceAll("/+$", "");
+        prefs.edit()
+                .putString(KEY_SERVER_URL, cleanUrl)
+                .putString(KEY_DEVICE_ID, deviceId == null ? "" : deviceId.trim().toUpperCase())
+                .putString(KEY_PAIRING_CODE, pairingCode == null ? "" : pairingCode.trim().toUpperCase())
+                .apply();
+    }
+
+    public void clearCredentials() {
+        prefs.edit()
+                .remove(KEY_DEVICE_ID)
+                .remove(KEY_PAIRING_CODE)
+                .remove(KEY_LAST_NONCE)
+                .apply();
+    }
+
+    public void syncNow(final List<AppSyncItem> installedApps, final KioskManager km, final SyncListener listener) {
+        if (!isConfigured()) {
+            if (listener != null) listener.onSyncError("원격 기기 정보가 설정되지 않았습니다.");
+            return;
+        }
+
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    Set<String> allowed = km.getAllowedPackages();
+                    JSONArray appsArr = new JSONArray();
+                    for (AppSyncItem item : installedApps) {
+                        JSONObject obj = new JSONObject();
+                        obj.put("packageName", item.packageName);
+                        obj.put("label", item.label);
+                        obj.put("allowed", allowed.contains(item.packageName));
+                        obj.put("sessionLimitMin", km.getSessionLimitMinutes(item.packageName));
+                        int dailyMin = km.getAppLimitMinutes(item.packageName);
+                        obj.put("dailyLimitMin", dailyMin);
+                        obj.put("bgAudio", km.isBgAudioCountEnabled(item.packageName));
+                        long remMs = dailyMin > 0 ? km.getRemainingMs(item.packageName) : -1L;
+                        obj.put("remainingSec", remMs >= 0 ? (int) (remMs / 1000L) : -1);
+                        appsArr.put(obj);
+                    }
+
+                    long lastNonce = prefs.getLong(KEY_LAST_NONCE, 0L);
+                    JSONObject payload = new JSONObject();
+                    payload.put("deviceId", getDeviceId());
+                    payload.put("pairingCode", getPairingCode());
+                    payload.put("appliedNonce", lastNonce);
+                    payload.put("installedApps", appsArr);
+
+                    URL url = new URL(getServerUrl() + "/api/device/sync");
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+
+                    int code = conn.getResponseCode();
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(
+                            code >= 400 ? conn.getErrorStream() : conn.getInputStream(),
+                            StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        sb.append(line);
+                    }
+                    reader.close();
+
+                    JSONObject res = new JSONObject(sb.toString());
+                    if (code != HttpURLConnection.HTTP_OK || !res.optBoolean("ok", false)) {
+                        String err = res.optString("error", "동기화 실패 (" + code + ")");
+                        if (listener != null) listener.onSyncError(err);
+                        return;
+                    }
+
+                    // Apply remote app whitelist & time limits
+                    JSONArray remoteApps = res.optJSONArray("apps");
+                    if (remoteApps != null && remoteApps.length() > 0) {
+                        Set<String> nextAllowed = new HashSet<>();
+                        for (int i = 0; i < remoteApps.length(); i++) {
+                            JSONObject a = remoteApps.optJSONObject(i);
+                            if (a == null) continue;
+                            String pkg = a.optString("packageName", "");
+                            if (pkg.isEmpty()) continue;
+
+                            if (a.optBoolean("allowed", false)) {
+                                nextAllowed.add(pkg);
+                            }
+                            int sMin = a.optInt("sessionLimitMin", 0);
+                            if (sMin != km.getSessionLimitMinutes(pkg)) {
+                                km.setSessionLimitMinutes(pkg, sMin);
+                            }
+                            int dMin = a.optInt("dailyLimitMin", 0);
+                            if (dMin != km.getAppLimitMinutes(pkg)) {
+                                km.setAppLimitMinutes(pkg, dMin);
+                            }
+                            boolean bg = a.optBoolean("bgAudio", false);
+                            if (bg != km.isBgAudioCountEnabled(pkg)) {
+                                km.setBgAudioCountEnabled(pkg, bg);
+                            }
+                        }
+                        km.setAllowedPackages(nextAllowed);
+                    }
+
+                    // Apply one-shot remote command if nonce is newer
+                    long serverNonce = res.optLong("commandNonce", 0L);
+                    String cmd = res.optString("pendingCommand", "");
+                    String commandNote = "";
+                    if (serverNonce > lastNonce && !cmd.isEmpty()) {
+                        if (cmd.startsWith("extend:")) {
+                            String[] parts = cmd.split(":");
+                            if (parts.length == 3) {
+                                int extra = Integer.parseInt(parts[2]);
+                                km.extendAppTimeMinutes(parts[1], extra);
+                                commandNote = extra + "분 연장 적용됨";
+                            }
+                        } else if (cmd.startsWith("reset:")) {
+                            String[] parts = cmd.split(":");
+                            if (parts.length == 2) {
+                                km.resetAppTimeToday(parts[1]);
+                                commandNote = "사용 시간 초기화됨";
+                            }
+                        }
+                        prefs.edit().putLong(KEY_LAST_NONCE, serverNonce).apply();
+                    }
+
+                    boolean kioskLocked = res.optBoolean("kioskLocked", true);
+                    boolean linkBlocked = res.optBoolean("linkBlocked", true);
+                    km.setLinkBlockingEnabled(linkBlocked);
+
+                    if (listener != null) {
+                        listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote);
+                    }
+                } catch (Exception e) {
+                    if (listener != null) {
+                        listener.onSyncError("네트워크 오류: " + e.getMessage());
+                    }
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        });
+    }
+}

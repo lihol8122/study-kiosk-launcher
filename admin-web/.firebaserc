@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "dulcet-booth-s5p7n",
+    "production": "dulcet-booth-s5p7n"
+  }
+}

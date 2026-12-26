@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 echo ==================================================
-echo   학습 런처 (StudyKioskLauncher) 갤럭시 S8 설치
+echo   학습 런처 + 학습사전(영한/백과) 갤럭시 S8 설치
 echo ==================================================
 echo.
 
@@ -27,12 +27,16 @@ echo 기기가 'device' 상태로 표시되어 있어야 합니다.
 pause
 
 echo.
-echo [3/4] APK 설치 중...
+echo [3/4] 학습 런처 및 영어사전/백과사전 APK 설치 중...
 adb install -r releases\StudyKioskLauncher-v1.0.0.apk
 if errorlevel 1 (
-    echo [오류] APK 설치 실패.
+    echo [오류] 학습 런처 APK 설치 실패.
     pause
     exit /b 1
+)
+if exist releases\WordKiosk-v1.0.0.apk (
+    adb install -r releases\WordKiosk-v1.0.0.apk
+    echo 영어사전/백과사전 APK 설치 완료!
 )
 echo APK 설치 완료!
 echo.
@@ -44,6 +48,7 @@ echo.
 echo ==================================================
 echo 완료! 폰에서 '학습 런처'를 실행하세요.
 echo - 관리자 메뉴: 상단 시계 5회 탭 / 초기 PIN: 1234
-echo - '허용할 앱 선택'에서 실행할 앱(예: 학습사전)을 체크하세요.
+echo - '허용할 앱 선택'에서 '영어·백과사전' 등을 체크하세요.
+echo - 원격 관리: 관리자 메뉴 ^> '☁️ 원격 관리 연결'에서 기기 ID/코드 입력
 echo ==================================================
 pause

@@ -60,12 +60,16 @@ public class MainActivity extends Activity {
     }
 
     private KioskManager kioskManager;
+    private CloudSyncManager cloudSyncManager;
     private final Handler clockHandler = new Handler(Looper.getMainLooper());
     private final Runnable clockRunnable = new Runnable() {
         @Override
         public void run() {
             updateClock();
-            clockHandler.postDelayed(this, 15000);
+            if (cloudSyncManager != null && cloudSyncManager.isConfigured()) {
+                syncWithCloud(false);
+            }
+            clockHandler.postDelayed(this, 20000);
         }
     };
 
@@ -92,6 +96,7 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
 
         kioskManager = new KioskManager(this);
+        cloudSyncManager = new CloudSyncManager(this);
         bindViews();
         setupListeners();
     }
@@ -113,8 +118,11 @@ public class MainActivity extends Activity {
         updateBadges();
         loadAllowedApps();
         updateClock();
+        if (cloudSyncManager.isConfigured()) {
+            syncWithCloud(false);
+        }
         clockHandler.removeCallbacks(clockRunnable);
-        clockHandler.postDelayed(clockRunnable, 15000);
+        clockHandler.postDelayed(clockRunnable, 20000);
     }
 
     private boolean isMusicPlaying() {
@@ -531,6 +539,9 @@ public class MainActivity extends Activity {
         }
         items.add("📱 허용할 앱 선택 (" + allowedCount + "개 허용됨)");
         items.add("⏱️ 앱별 시간 제한 / 연장");
+        items.add(cloudSyncManager.isConfigured()
+                ? "☁️ 원격 관리 연결됨 (" + cloudSyncManager.getDeviceId() + ")"
+                : "☁️ 원격 관리 연결 설정");
         items.add(linkBlocked ? "🚫 외부 하이퍼링크 차단: 켜짐 (눌러서 끄기)" : "🔗 외부 하이퍼링크 차단: 꺼짐 (눌러서 켜기)");
 
         if (isOwner) {
@@ -576,6 +587,8 @@ public class MainActivity extends Activity {
                             showAppPickerDialog();
                         } else if (selected.startsWith("⏱️")) {
                             showTimerAppListDialog();
+                        } else if (selected.startsWith("☁️")) {
+                            showCloudConfigDialog();
                         } else if (selected.startsWith("🚫") || selected.startsWith("🔗")) {
                             boolean next = !linkBlocked;
                             kioskManager.setLinkBlockingEnabled(next);
@@ -645,6 +658,111 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         finish();
+    }
+
+    private void syncWithCloud(final boolean showToast) {
+        if (!cloudSyncManager.isConfigured()) return;
+        List<AppEntry> all = queryAllLaunchableApps();
+        List<CloudSyncManager.AppSyncItem> items = new ArrayList<>();
+        for (AppEntry app : all) {
+            CloudSyncManager.AppSyncItem item = new CloudSyncManager.AppSyncItem();
+            item.packageName = app.packageName;
+            item.label = app.label;
+            items.add(item);
+        }
+
+        cloudSyncManager.syncNow(items, kioskManager, new CloudSyncManager.SyncListener() {
+            @Override
+            public void onSyncSuccess(final boolean kioskLocked, final boolean linkBlocked, final String commandNote) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (kioskManager.isDeviceOwner()) {
+                            if (kioskLocked && !kioskManager.isKioskEnabledPref()) {
+                                kioskManager.enableKioskMode(MainActivity.this);
+                            } else if (!kioskLocked && kioskManager.isKioskEnabledPref()) {
+                                kioskManager.disableKioskMode(MainActivity.this);
+                            } else {
+                                kioskManager.updateLockTaskWhitelist();
+                                kioskManager.applyLinkBlockingPolicy();
+                            }
+                        } else {
+                            kioskManager.setKioskEnabledPref(kioskLocked);
+                        }
+                        updateBadges();
+                        loadAllowedApps();
+                        if (commandNote != null && !commandNote.isEmpty()) {
+                            Toast.makeText(MainActivity.this, "원격 명령: " + commandNote, Toast.LENGTH_LONG).show();
+                        } else if (showToast) {
+                            Toast.makeText(MainActivity.this, "원격 동기화 완료!", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }
+
+            @Override
+            public void onSyncError(final String message) {
+                if (showToast) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void showCloudConfigDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(20), dp(14), dp(20), dp(8));
+
+        final EditText etDeviceId = new EditText(this);
+        etDeviceId.setHint("기기 ID (예: S8-XXXX)");
+        etDeviceId.setText(cloudSyncManager.getDeviceId());
+        etDeviceId.setSingleLine(true);
+        layout.addView(etDeviceId);
+
+        final EditText etCode = new EditText(this);
+        etCode.setHint("페어링 코드 (6자리 영문/숫자)");
+        etCode.setText(cloudSyncManager.getPairingCode());
+        etCode.setSingleLine(true);
+        layout.addView(etCode);
+
+        final EditText etUrl = new EditText(this);
+        etUrl.setHint("관리자 서버 주소");
+        etUrl.setText(cloudSyncManager.getServerUrl());
+        etUrl.setSingleLine(true);
+        layout.addView(etUrl);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("☁️ 원격 관리 연결")
+                .setView(layout)
+                .setPositiveButton("저장 및 동기화", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        cloudSyncManager.saveCredentials(
+                                etUrl.getText().toString(),
+                                etDeviceId.getText().toString(),
+                                etCode.getText().toString());
+                        syncWithCloud(true);
+                    }
+                })
+                .setNegativeButton("닫기", null);
+
+        if (cloudSyncManager.isConfigured()) {
+            builder.setNeutralButton("연결 해제", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    cloudSyncManager.clearCredentials();
+                    Toast.makeText(MainActivity.this, "원격 관리 연결이 해제되었습니다.", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        builder.show();
     }
 
     private void showTimerAppListDialog() {

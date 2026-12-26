@@ -1,0 +1,65 @@
+{
+  "entities": {
+    "DevicePolicy": {
+      "title": "DevicePolicy",
+      "description": "Remote management policy and status for a Study Kiosk Launcher device",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the device administrator",
+          "maxLength": 128
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Human-readable name of the managed phone",
+          "maxLength": 80
+        },
+        "pairingCode": {
+          "type": "string",
+          "description": "Secret pairing code used by the phone to sync policies",
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]{4,16}$"
+        },
+        "kioskLocked": {
+          "type": "boolean",
+          "description": "Whether full Device Owner kiosk lock is enabled"
+        },
+        "linkBlocked": {
+          "type": "boolean",
+          "description": "Whether external http/https hyperlinks are blocked"
+        },
+        "commandNonce": {
+          "type": "number",
+          "description": "Monotonically increasing nonce for one-shot remote commands"
+        },
+        "pendingCommand": {
+          "type": "string",
+          "description": "One-shot command for the device (e.g. extend:pkg:5 or reset:pkg)",
+          "maxLength": 200
+        },
+        "apps": {
+          "type": "array",
+          "description": "Installed and allowed apps with per-app time limits"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "description": "ISO timestamp of last device sync",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last policy update",
+          "maxLength": 64
+        }
+      },
+      "required": ["ownerId", "deviceName", "pairingCode", "kioskLocked", "linkBlocked"]
+    }
+  },
+  "firestore": {
+    "/devices/{deviceId}": {
+      "schema": "DevicePolicy",
+      "description": "Managed Study Kiosk devices keyed by deviceId"
+    }
+  }
+}

@@ -1,0 +1,82 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection devices (ID: S8-XXXX, 4-32 chars) -> fields:
+//   ownerId: string (required, immutable, == request.auth.uid, size <= 128)
+//   deviceName: string (required, size 1..80)
+//   pairingCode: string (required, immutable, size 4..16)
+//   kioskLocked: bool (required)
+//   linkBlocked: bool (required)
+//   commandNonce: number (required, >= 0)
+//   pendingCommand: string (required, size <= 200)
+//   apps: list (required, size <= 250)
+//   lastSeenAt: string (required, size <= 64)
+//   updatedAt: string (required, size <= 64)
+//
+// Access Matrix:
+// Collection devices ->
+//   get, list: owner only (resource.data.ownerId == request.auth.uid)
+//   create: authenticated owner (request.resource.data.ownerId == request.auth.uid) with schema validation
+//   update: owner only with immutable ownerId & pairingCode and schema validation
+//   delete: owner only
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidDevicePolicy(data) {
+      return hasRequiredFields([
+          'ownerId', 'deviceName', 'pairingCode', 'kioskLocked',
+          'linkBlocked', 'commandNonce', 'pendingCommand', 'apps',
+          'lastSeenAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId', 'deviceName', 'pairingCode', 'kioskLocked',
+          'linkBlocked', 'commandNonce', 'pendingCommand', 'apps',
+          'lastSeenAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.deviceName is string && data.deviceName.size() > 0 && data.deviceName.size() <= 80
+        && data.pairingCode is string && data.pairingCode.size() >= 4 && data.pairingCode.size() <= 16
+        && data.pairingCode.matches("^[A-Z0-9]+$")
+        && data.kioskLocked is bool
+        && data.linkBlocked is bool
+        && data.commandNonce is number && data.commandNonce >= 0
+        && data.pendingCommand is string && data.pendingCommand.size() <= 200
+        && data.apps is list && data.apps.size() <= 250
+        && data.lastSeenAt is string && data.lastSeenAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    match /devices/{deviceId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && deviceId.matches("^[A-Z0-9-]{4,32}$")
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidDevicePolicy(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'pairingCode'])
+        && isValidDevicePolicy(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
