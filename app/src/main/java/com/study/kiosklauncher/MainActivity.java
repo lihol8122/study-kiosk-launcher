@@ -346,6 +346,7 @@ public class MainActivity extends Activity {
             long effectiveMs = kioskManager.getEffectiveLaunchMs(app.packageName);
             kioskManager.startTimedSession(app.packageName);
             TimerReceiver.scheduleTimers(this, app.packageName, app.label, effectiveMs);
+            TimerOverlayService.start(this, app.label, effectiveMs);
         }
 
         try {

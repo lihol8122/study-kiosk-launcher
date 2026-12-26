@@ -37,8 +37,8 @@ if errorlevel 1 (
 echo APK 설치 완료!
 echo.
 
-echo [4/4] 완전 잠금(Device Owner) 활성화 중...
-echo (참고: 기존에 다른 Device Owner 앱이 등록되어 있다면 먼저 해제해야 합니다.)
+echo [4/4] 상단 타이머 팝업 권한 및 완전 잠금 설정 중...
+adb shell appops set com.study.kiosklauncher SYSTEM_ALERT_WINDOW allow
 adb shell dpm set-device-owner com.study.kiosklauncher/.KioskDeviceAdminReceiver
 echo.
 echo ==================================================

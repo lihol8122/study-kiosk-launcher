@@ -34,6 +34,7 @@ public class TimerReceiver extends BroadcastReceiver {
         if (ACTION_TIMER_WARNING.equals(action)) {
             Toast.makeText(context, label + " — 30초 후 자동 종료됩니다.", Toast.LENGTH_LONG).show();
         } else if (ACTION_TIMER_EXPIRED.equals(action)) {
+            TimerOverlayService.stop(context);
             KioskManager km = new KioskManager(context);
             km.stopTimedSessionAndDeduct();
             km.updateLockTaskWhitelist();
@@ -121,6 +122,7 @@ public class TimerReceiver extends BroadcastReceiver {
     }
 
     public static void cancelTimers(Context context) {
+        TimerOverlayService.stop(context);
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
