@@ -428,12 +428,16 @@ public class MainActivity extends Activity {
         final int allowedCount = kioskManager.getAllowedPackages().size();
 
         final List<String> items = new ArrayList<>();
+        if (isOwner) {
+            items.add(isLocked ? "🔒 완전 잠금: 켜짐 (눌러서 끄기)" : "🔓 완전 잠금: 꺼짐 (눌러서 켜기)");
+        } else {
+            items.add(isLocked ? "🔒 완전 잠금(미등록): 켜짐 · 설정/안내" : "🔓 완전 잠금(미등록): 꺼짐 · 설정/안내");
+        }
         items.add("📱 허용할 앱 선택 (" + allowedCount + "개 허용됨)");
         items.add("⏱️ 앱별 시간 제한 / 연장");
         items.add(linkBlocked ? "🚫 외부 하이퍼링크 차단: 켜짐 (눌러서 끄기)" : "🔗 외부 하이퍼링크 차단: 꺼짐 (눌러서 켜기)");
 
         if (isOwner) {
-            items.add(isLocked ? "🔓 잠금 일시 해제 (관리자 모드)" : "🔒 완전 잠금 다시 켜기");
             items.add("🏠 원래 런처로 나가기");
             items.add("⌨️ 키보드 설정 (쿼티 / 천지인)");
             items.add("📶 Wi-Fi 설정 열기");
@@ -455,7 +459,24 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         String selected = items.get(which);
-                        if (selected.startsWith("📱")) {
+                        if (selected.startsWith("🔒") || selected.startsWith("🔓")) {
+                            if (isOwner) {
+                                if (isLocked) {
+                                    kioskManager.disableKioskMode(MainActivity.this);
+                                    Toast.makeText(MainActivity.this,
+                                            "완전 잠금이 꺼졌습니다.", Toast.LENGTH_LONG).show();
+                                } else {
+                                    kioskManager.enableKioskMode(MainActivity.this);
+                                    Toast.makeText(MainActivity.this,
+                                            "완전 잠금이 켜졌습니다.", Toast.LENGTH_SHORT).show();
+                                }
+                                updateBadges();
+                            } else {
+                                kioskManager.setKioskEnabledPref(!isLocked);
+                                updateBadges();
+                                showAdbHelpDialog();
+                            }
+                        } else if (selected.startsWith("📱")) {
                             showAppPickerDialog();
                         } else if (selected.startsWith("⏱️")) {
                             showTimerAppListDialog();
@@ -468,18 +489,6 @@ public class MainActivity extends Activity {
                             updateBadges();
                             Toast.makeText(MainActivity.this,
                                     next ? "외부 하이퍼링크 차단이 켜졌습니다." : "외부 하이퍼링크 차단이 꺼졌습니다.",
-                                    Toast.LENGTH_SHORT).show();
-                        } else if (selected.startsWith("🔓")) {
-                            kioskManager.disableKioskMode(MainActivity.this);
-                            updateBadges();
-                            Toast.makeText(MainActivity.this,
-                                    "잠금이 일시 해제되었습니다.",
-                                    Toast.LENGTH_LONG).show();
-                        } else if (selected.startsWith("🔒")) {
-                            kioskManager.enableKioskMode(MainActivity.this);
-                            updateBadges();
-                            Toast.makeText(MainActivity.this,
-                                    "완전 잠금 모드가 활성화되었습니다.",
                                     Toast.LENGTH_SHORT).show();
                         } else if (selected.startsWith("🏠")) {
                             exitToSystemLauncher(isOwner);
