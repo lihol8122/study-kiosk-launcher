@@ -82,7 +82,6 @@ public class MainActivity extends Activity {
 
     private int titleTapCount = 0;
     private long firstTapTime = 0L;
-    private int draggedPos = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -162,15 +161,13 @@ public class MainActivity extends Activity {
             @Override
             public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
                 if (position < 0 || position >= allowedApps.size()) return false;
-                draggedPos = position;
-                ClipData data = ClipData.newPlainText("app_pos", String.valueOf(position));
-                View.DragShadowBuilder shadow = new View.DragShadowBuilder(view);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    view.startDragAndDrop(data, shadow, null, 0);
-                } else {
-                    view.startDrag(data, shadow, null, 0);
-                }
-                gridAdapter.notifyDataSetChanged();
+                final AppEntry app = allowedApps.get(position);
+                promptPinForAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        showAppTimerConfigDialog(app);
+                    }
+                });
                 return true;
             }
         });
@@ -424,39 +421,6 @@ public class MainActivity extends Activity {
                 tvTimer.setVisibility(View.GONE);
                 ivIcon.setAlpha(1.0f);
             }
-
-            v.setAlpha(position == draggedPos ? 0.35f : 1.0f);
-            final int targetPos = position;
-            v.setOnDragListener(new View.OnDragListener() {
-                @Override
-                public boolean onDrag(View view, DragEvent event) {
-                    switch (event.getAction()) {
-                        case DragEvent.ACTION_DRAG_STARTED:
-                            return true;
-                        case DragEvent.ACTION_DRAG_ENTERED:
-                            if (draggedPos >= 0 && draggedPos < allowedApps.size()
-                                    && targetPos >= 0 && targetPos < allowedApps.size()
-                                    && draggedPos != targetPos) {
-                                AppEntry moved = allowedApps.remove(draggedPos);
-                                allowedApps.add(targetPos, moved);
-                                draggedPos = targetPos;
-                                gridAdapter.notifyDataSetChanged();
-                            }
-                            return true;
-                        case DragEvent.ACTION_DROP:
-                            persistCurrentAppOrder();
-                            return true;
-                        case DragEvent.ACTION_DRAG_ENDED:
-                            if (draggedPos != -1) {
-                                draggedPos = -1;
-                                persistCurrentAppOrder();
-                                gridAdapter.notifyDataSetChanged();
-                            }
-                            return true;
-                    }
-                    return true;
-                }
-            });
             return v;
         }
     }
