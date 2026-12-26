@@ -265,7 +265,7 @@
       const user = auth.currentUser;
       if (!user) return;
       const name = (inputDeviceName.value || '학습 기기').trim().slice(0, 40);
-      const deviceId = 'DEV-' + randCode(4);
+      const deviceId = 'TARGET-' + randCode(4);
       const pairingCode = randCode(6);
       try {
         await setDoc(doc(db, 'devices', deviceId), {

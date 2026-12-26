@@ -757,7 +757,7 @@ public class MainActivity extends Activity {
         layout.setPadding(dp(20), dp(14), dp(20), dp(8));
 
         final EditText etDeviceId = new EditText(this);
-        etDeviceId.setHint("기기 ID (예: DEV-XXXX)");
+        etDeviceId.setHint("기기 ID (예: TARGET-XXXX)");
         etDeviceId.setText(cloudSyncManager.getDeviceId());
         etDeviceId.setSingleLine(true);
         layout.addView(etDeviceId);

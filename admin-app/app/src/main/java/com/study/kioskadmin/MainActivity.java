@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         box.setPadding(dp(20), dp(14), dp(20), dp(8));
 
         final EditText etId = new EditText(this);
-        etId.setHint("기기 ID (예: DEV-XXXX)");
+        etId.setHint("기기 ID (예: TARGET-XXXX)");
         etId.setText(prefs.getString("deviceId", ""));
         etId.setSingleLine(true);
         box.addView(etId);
