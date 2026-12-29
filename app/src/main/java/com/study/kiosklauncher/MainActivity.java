@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout layoutHeaderTitle;
     private TextView tvClock;
+    private TextView tvBattery;
     private TextView tvDate;
     private TextView tvLockBadge;
     private TextView tvLinkBadge;
@@ -85,6 +86,14 @@ public class MainActivity extends Activity {
     private TextView tvEmptySub;
     private GridView gridApps;
     private LinearLayout layoutEmpty;
+
+    private final android.content.BroadcastReceiver batteryReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            updateBatteryFromIntent(intent);
+        }
+    };
+    private boolean batteryReceiverRegistered = false;
 
     private final List<AppEntry> allowedApps = new ArrayList<>();
     private AppGridAdapter gridAdapter;
@@ -118,6 +127,14 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isActivityVisible = true;
+        if (!batteryReceiverRegistered) {
+            try {
+                Intent sticky = registerReceiver(batteryReceiver, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                batteryReceiverRegistered = true;
+                updateBatteryFromIntent(sticky);
+            } catch (Exception ignored) {
+            }
+        }
         String activePkg = kioskManager.getActiveTimedPkg();
         if (activePkg != null && kioskManager.isBgAudioCountEnabled(activePkg) && isMusicPlaying()) {
             // Keep background music countdown active while on launcher
@@ -167,6 +184,13 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         isActivityVisible = false;
+        if (batteryReceiverRegistered) {
+            try {
+                unregisterReceiver(batteryReceiver);
+            } catch (Exception ignored) {
+            }
+            batteryReceiverRegistered = false;
+        }
     }
 
     @Override
@@ -185,6 +209,7 @@ public class MainActivity extends Activity {
         headerLayout = findViewById(R.id.headerLayout);
         layoutHeaderTitle = findViewById(R.id.layoutHeaderTitle);
         tvClock = findViewById(R.id.tvClock);
+        tvBattery = findViewById(R.id.tvBattery);
         tvDate = findViewById(R.id.tvDate);
         btnThemeToggle = findViewById(R.id.btnThemeToggle);
         tvLockBadge = findViewById(R.id.tvLockBadge);
@@ -196,6 +221,25 @@ public class MainActivity extends Activity {
 
         gridAdapter = new AppGridAdapter();
         gridApps.setAdapter(gridAdapter);
+    }
+
+    private void updateBatteryFromIntent(Intent intent) {
+        if (tvBattery == null || intent == null) return;
+        int level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+        int scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
+        if (level < 0 || scale <= 0) return;
+        int pct = Math.round((level * 100f) / scale);
+        int status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+        boolean charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                || status == android.os.BatteryManager.BATTERY_STATUS_FULL;
+        tvBattery.setText((charging ? "⚡ " : "🔋 ") + pct + "%");
+        if (charging) {
+            tvBattery.setTextColor(Color.parseColor("#6EE7B7"));
+        } else if (pct <= 20) {
+            tvBattery.setTextColor(Color.parseColor("#FCA5A5"));
+        } else {
+            tvBattery.setTextColor(Color.parseColor("#E2E8F0"));
+        }
     }
 
     private void applyThemeColors() {
