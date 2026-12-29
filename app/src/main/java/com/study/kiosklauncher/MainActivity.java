@@ -829,8 +829,11 @@ public class MainActivity extends Activity {
                             if (isActivityVisible && !isFinishing()) {
                                 showRemoteMessageDialog(remoteMessage);
                             } else {
-                                pendingRemoteMessage = remoteMessage;
-                                Toast.makeText(MainActivity.this, "💬 " + remoteMessage, Toast.LENGTH_LONG).show();
+                                boolean overlayShown = showRemoteMessageOverlay(remoteMessage);
+                                if (!overlayShown) {
+                                    pendingRemoteMessage = remoteMessage;
+                                    Toast.makeText(MainActivity.this, "💬 " + remoteMessage, Toast.LENGTH_LONG).show();
+                                }
                             }
                         } else if (commandNote != null && !commandNote.isEmpty()) {
                             Toast.makeText(MainActivity.this, commandNote, Toast.LENGTH_LONG).show();
@@ -853,6 +856,100 @@ public class MainActivity extends Activity {
                 }
             }
         });
+    }
+
+    private View remoteMessageOverlayView = null;
+
+    private void dismissRemoteMessageOverlay() {
+        if (remoteMessageOverlayView != null) {
+            try {
+                android.view.WindowManager wm = (android.view.WindowManager) getApplicationContext().getSystemService(WINDOW_SERVICE);
+                if (wm != null) {
+                    wm.removeView(remoteMessageOverlayView);
+                }
+            } catch (Exception ignored) {
+            }
+            remoteMessageOverlayView = null;
+        }
+    }
+
+    private boolean showRemoteMessageOverlay(String message) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            return false;
+        }
+        try {
+            dismissRemoteMessageOverlay();
+            android.view.WindowManager wm = (android.view.WindowManager) getApplicationContext().getSystemService(WINDOW_SERVICE);
+            if (wm == null) return false;
+
+            LinearLayout card = new LinearLayout(getApplicationContext());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(18), dp(14), dp(18), dp(14));
+
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor(Color.parseColor("#F50F172A"));
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(dp(2), Color.parseColor("#3B82F6"));
+            card.setBackground(bg);
+
+            TextView tvTitle = new TextView(getApplicationContext());
+            tvTitle.setText("💬 관리자 메시지");
+            tvTitle.setTextColor(Color.parseColor("#60A5FA"));
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            tvTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            card.addView(tvTitle);
+
+            TextView tvBody = new TextView(getApplicationContext());
+            tvBody.setText(message);
+            tvBody.setTextColor(Color.parseColor("#F8FAFC"));
+            tvBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            tvBody.setPadding(0, dp(6), 0, dp(10));
+            card.addView(tvBody);
+
+            TextView btnClose = new TextView(getApplicationContext());
+            btnClose.setText("확인 (터치하여 닫기)");
+            btnClose.setTextColor(Color.parseColor("#FFFFFF"));
+            btnClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            btnClose.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            btnClose.setGravity(Gravity.CENTER);
+            btnClose.setPadding(dp(12), dp(8), dp(12), dp(8));
+            android.graphics.drawable.GradientDrawable btnBg = new android.graphics.drawable.GradientDrawable();
+            btnBg.setColor(Color.parseColor("#2563EB"));
+            btnBg.setCornerRadius(dp(8));
+            btnClose.setBackground(btnBg);
+            card.addView(btnClose);
+
+            View.OnClickListener closeClick = new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dismissRemoteMessageOverlay();
+                }
+            };
+            card.setOnClickListener(closeClick);
+            btnClose.setOnClickListener(closeClick);
+
+            int layoutFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+
+            int widthPx = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            android.view.WindowManager.LayoutParams params = new android.view.WindowManager.LayoutParams(
+                    widthPx,
+                    android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                    layoutFlag,
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    android.graphics.PixelFormat.TRANSLUCENT);
+            params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            params.y = dp(48);
+
+            wm.addView(card, params);
+            remoteMessageOverlayView = card;
+            return true;
+        } catch (Exception e) {
+            remoteMessageOverlayView = null;
+            return false;
+        }
     }
 
     private void showRemoteMessageDialog(String message) {
