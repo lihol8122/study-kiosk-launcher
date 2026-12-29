@@ -375,10 +375,14 @@ public class KioskManager {
             updateLockTaskWhitelist();
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                dpm.setLockTaskFeatures(adminComponent, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS);
+                dpm.setLockTaskFeatures(adminComponent,
+                        DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
+                                | DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO);
+                // Keep status bar system info (clock, battery, signal) visible; LockTask still blocks pull-down shade & quick settings
+                dpm.setStatusBarDisabled(adminComponent, false);
+            } else {
+                dpm.setStatusBarDisabled(adminComponent, true);
             }
-
-            dpm.setStatusBarDisabled(adminComponent, true);
             try {
                 // Follow the device's original AOD and lockscreen settings
                 dpm.setKeyguardDisabled(adminComponent, false);
