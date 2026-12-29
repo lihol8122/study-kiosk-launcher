@@ -47,7 +47,7 @@ public class CloudSyncManager {
     }
 
     public interface SyncListener {
-        void onSyncSuccess(boolean kioskLocked, boolean linkBlocked, String commandNote, String forceHomePkg, boolean requestLocate);
+        void onSyncSuccess(boolean kioskLocked, boolean linkBlocked, String commandNote, String forceHomePkg, boolean requestLocate, String remoteMessage);
         void onSyncError(String message);
     }
 
@@ -83,11 +83,16 @@ public class CloudSyncManager {
     public void saveCredentials(String serverUrl, String deviceId, String pairingCode) {
         String cleanUrl = (serverUrl == null || serverUrl.trim().isEmpty())
                 ? DEFAULT_SERVER_URL : serverUrl.trim().replaceAll("/+$", "");
-        prefs.edit()
+        String cleanId = deviceId == null ? "" : deviceId.trim().toUpperCase();
+        String prevId = getDeviceId();
+        SharedPreferences.Editor ed = prefs.edit()
                 .putString(KEY_SERVER_URL, cleanUrl)
-                .putString(KEY_DEVICE_ID, deviceId == null ? "" : deviceId.trim().toUpperCase())
-                .putString(KEY_PAIRING_CODE, pairingCode == null ? "" : pairingCode.trim().toUpperCase())
-                .apply();
+                .putString(KEY_DEVICE_ID, cleanId)
+                .putString(KEY_PAIRING_CODE, pairingCode == null ? "" : pairingCode.trim().toUpperCase());
+        if (!cleanId.equals(prevId)) {
+            ed.remove(KEY_LAST_NONCE);
+        }
+        ed.apply();
     }
 
     public void clearCredentials() {
@@ -336,10 +341,14 @@ public class CloudSyncManager {
                             res.optString("bedtimeEnd", "07:00"));
 
                     long serverNonce = res.optLong("commandNonce", 0L);
+                    if (serverNonce < lastNonce) {
+                        lastNonce = 0L;
+                    }
                     String cmd = res.optString("pendingCommand", "");
                     String commandNote = "";
                     String forceHome = null;
                     boolean requestLocate = false;
+                    String remoteMessage = null;
                     if (serverNonce > lastNonce && !cmd.isEmpty()) {
                         if (cmd.startsWith("extend:")) {
                             String[] parts = cmd.split(":");
@@ -355,7 +364,7 @@ public class CloudSyncManager {
                                 commandNote = "사용 시간 초기화됨";
                             }
                         } else if (cmd.startsWith("toast:")) {
-                            commandNote = cmd.substring("toast:".length());
+                            remoteMessage = cmd.substring("toast:".length()).trim();
                         } else if (cmd.equals("home")) {
                             forceHome = "home";
                             commandNote = "원격 명령으로 런처로 복귀했습니다.";
@@ -376,7 +385,7 @@ public class CloudSyncManager {
                     km.setLinkBlockingEnabled(linkBlocked);
 
                     if (listener != null) {
-                        listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote, forceHome, requestLocate);
+                        listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote, forceHome, requestLocate, remoteMessage);
                     }
                 } catch (Exception e) {
                     if (listener != null) {

@@ -97,6 +97,8 @@ public class MainActivity extends Activity {
     private String currentAppLabel = "학습 런처 홈";
     private boolean isDarkTheme = true;
     private boolean initialLocationSent = false;
+    private boolean isActivityVisible = false;
+    private String pendingRemoteMessage = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -115,6 +117,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        isActivityVisible = true;
         String activePkg = kioskManager.getActiveTimedPkg();
         if (activePkg != null && kioskManager.isBgAudioCountEnabled(activePkg) && isMusicPlaying()) {
             // Keep background music countdown active while on launcher
@@ -130,6 +133,11 @@ public class MainActivity extends Activity {
         updateBadges();
         loadAllowedApps();
         updateClock();
+        if (pendingRemoteMessage != null) {
+            String msg = pendingRemoteMessage;
+            pendingRemoteMessage = null;
+            showRemoteMessageDialog(msg);
+        }
         if (cloudSyncManager.isConfigured()) {
             syncWithCloud(false, false);
             if (!initialLocationSent) {
@@ -158,6 +166,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        isActivityVisible = false;
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
         clockHandler.removeCallbacks(clockRunnable);
     }
 
@@ -776,7 +790,7 @@ public class MainActivity extends Activity {
             @Override
             public void onSyncSuccess(final boolean kioskLocked, final boolean linkBlocked,
                                       final String commandNote, final String forceHomePkg,
-                                      final boolean requestLocate) {
+                                      final boolean requestLocate, final String remoteMessage) {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -810,7 +824,15 @@ public class MainActivity extends Activity {
                         }
                         updateBadges();
                         loadAllowedApps();
-                        if (commandNote != null && !commandNote.isEmpty()) {
+                        if (remoteMessage != null && !remoteMessage.isEmpty()) {
+                            postRemoteNotification(remoteMessage);
+                            if (isActivityVisible && !isFinishing()) {
+                                showRemoteMessageDialog(remoteMessage);
+                            } else {
+                                pendingRemoteMessage = remoteMessage;
+                                Toast.makeText(MainActivity.this, "💬 " + remoteMessage, Toast.LENGTH_LONG).show();
+                            }
+                        } else if (commandNote != null && !commandNote.isEmpty()) {
                             Toast.makeText(MainActivity.this, commandNote, Toast.LENGTH_LONG).show();
                         } else if (showToast) {
                             Toast.makeText(MainActivity.this, "원격 동기화 완료!", Toast.LENGTH_SHORT).show();
@@ -831,6 +853,44 @@ public class MainActivity extends Activity {
                 }
             }
         });
+    }
+
+    private void showRemoteMessageDialog(String message) {
+        try {
+            new AlertDialog.Builder(this)
+                    .setTitle("💬 관리자 메시지")
+                    .setMessage(message)
+                    .setCancelable(false)
+                    .setPositiveButton("확인", null)
+                    .show();
+        } catch (Exception ignored) {
+            Toast.makeText(this, "💬 " + message, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void postRemoteNotification(String message) {
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String chId = "kiosk_remote_msg";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        chId, "관리자 원격 메시지", android.app.NotificationManager.IMPORTANCE_HIGH);
+                ch.enableVibration(true);
+                nm.createNotificationChannel(ch);
+            }
+            android.app.Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new android.app.Notification.Builder(this, chId)
+                    : new android.app.Notification.Builder(this);
+            nb.setSmallIcon(android.R.drawable.ic_dialog_email)
+                    .setContentTitle("💬 관리자 메시지")
+                    .setContentText(message)
+                    .setStyle(new android.app.Notification.BigTextStyle().bigText(message))
+                    .setAutoCancel(true)
+                    .setPriority(android.app.Notification.PRIORITY_HIGH);
+            nm.notify((int) (System.currentTimeMillis() & 0x7FFFFFFF), nb.build());
+        } catch (Exception ignored) {
+        }
     }
 
     private void showCloudConfigDialog() {
