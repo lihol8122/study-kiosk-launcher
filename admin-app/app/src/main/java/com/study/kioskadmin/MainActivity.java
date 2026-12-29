@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
-    private TextView tvDeviceName, tvStatusLine, tvLocationLine;
+    private TextView tvDeviceName, tvPairInfo, tvStatusLine, tvLocationLine;
     private Button btnRefresh, btnPair, btnToggleLock, btnToggleLink, btnForceHome;
     private Button btnSendMsg, btnBedtime, btnRemotePin, btnOpenMap, btnLocateNow;
     private EditText etSearch;
@@ -81,13 +81,25 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        updatePairInfoLabel();
         if (isPaired()) {
             fetchDevice();
         }
     }
 
+    private void updatePairInfoLabel() {
+        String id = prefs.getString("deviceId", "");
+        String code = prefs.getString("pairingCode", "");
+        if (!id.isEmpty() && !code.isEmpty()) {
+            tvPairInfo.setText("🆔 " + id + "  ·  페어링 코드: " + code);
+        } else {
+            tvPairInfo.setText("우측 상단 [⚙️ 연결]에서 새 기기를 발급하거나 연결하세요.");
+        }
+    }
+
     private void bindViews() {
         tvDeviceName = findViewById(R.id.tvDeviceName);
+        tvPairInfo = findViewById(R.id.tvPairInfo);
         tvStatusLine = findViewById(R.id.tvStatusLine);
         tvLocationLine = findViewById(R.id.tvLocationLine);
         btnRefresh = findViewById(R.id.btnRefresh);
@@ -223,10 +235,72 @@ public class MainActivity extends Activity {
                             .putString("pairingCode", etCode.getText().toString().trim().toUpperCase(Locale.US))
                             .putString("serverUrl", etUrl.getText().toString().trim().replaceAll("/+$", ""))
                             .apply();
+                    updatePairInfoLabel();
                     fetchDevice();
+                })
+                .setNeutralButton("➕ 새 기기 발급", (d, w) -> {
+                    String server = etUrl.getText().toString().trim().replaceAll("/+$", "");
+                    if (!server.isEmpty()) {
+                        prefs.edit().putString("serverUrl", server).apply();
+                    }
+                    showCreateDeviceDialog();
                 })
                 .setNegativeButton("취소", null)
                 .show();
+    }
+
+    private void showCreateDeviceDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("기기 이름 (예: 학습 기기)");
+        input.setText("학습 기기");
+        input.setSingleLine(true);
+        input.setPadding(dp(20), dp(14), dp(20), dp(14));
+
+        new AlertDialog.Builder(this)
+                .setTitle("➕ 새 학습 기기 발급")
+                .setMessage("새 기기 ID(TARGET-XXXX)와 페어링 코드를 바로 발급합니다.")
+                .setView(input)
+                .setPositiveButton("발급하기", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) name = "학습 기기";
+                    createNewDevice(name);
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void createNewDevice(final String deviceName) {
+        executor.execute(() -> {
+            try {
+                JSONObject req = new JSONObject();
+                req.put("deviceName", deviceName);
+                JSONObject res = postJson("/api/admin/create", req);
+                runOnUiThread(() -> {
+                    if (!res.optBoolean("ok", false)) {
+                        Toast.makeText(this, res.optString("error", "발급 실패"), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String newId = res.optString("deviceId", "");
+                    String newCode = res.optString("pairingCode", "");
+                    prefs.edit()
+                            .putString("deviceId", newId)
+                            .putString("pairingCode", newCode)
+                            .apply();
+                    updatePairInfoLabel();
+                    fetchDevice();
+
+                    new AlertDialog.Builder(this)
+                            .setTitle("✅ 새 기기 발급 완료")
+                            .setMessage("학습 기기 런처의 [관리자 메뉴 → 원격 관리 연결 설정]에 아래 번호를 입력하세요.\n\n"
+                                    + "기기 ID: " + newId + "\n"
+                                    + "페어링 코드: " + newCode)
+                            .setPositiveButton("확인", null)
+                            .show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "발급 오류: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
     }
 
     private void showSendMessageDialog() {

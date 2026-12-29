@@ -199,6 +199,92 @@ app.post('/api/admin/update', async (req, res) => {
   }
 });
 
+const crypto = require('crypto');
+function randCode(len) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += chars[crypto.randomInt(chars.length)];
+  }
+  return out;
+}
+
+/**
+ * Called by StudyKioskAdmin Android APK to issue a new TARGET-XXXX device & pairing code directly.
+ */
+app.post('/api/admin/create', async (req, res) => {
+  try {
+    const rawName = typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : '';
+    const deviceName = (rawName || '학습 기기').slice(0, 40);
+    const nowIso = new Date().toISOString();
+
+    let deviceId = '';
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidate = 'TARGET-' + randCode(4);
+      const snap = await db.collection('devices').doc(candidate).get();
+      if (!snap.exists) {
+        deviceId = candidate;
+        break;
+      }
+    }
+    if (!deviceId) {
+      return res.status(500).json({ error: '기기 ID 생성에 실패했습니다. 다시 시도해 주세요.' });
+    }
+
+    const pairingCode = randCode(6);
+    await db.collection('devices').doc(deviceId).set({
+      ownerId: '',
+      deviceName,
+      pairingCode,
+      kioskLocked: true,
+      linkBlocked: true,
+      bedtimeEnabled: false,
+      bedtimeStart: '23:00',
+      bedtimeEnd: '07:00',
+      batteryPct: -1,
+      currentApp: '',
+      commandNonce: 0,
+      pendingCommand: '',
+      apps: [],
+      lastSeenAt: '',
+      updatedAt: nowIso,
+    });
+
+    return res.json({ ok: true, deviceId, pairingCode, deviceName });
+  } catch (err) {
+    console.error('Admin create device error:', err);
+    return res.status(500).json({ error: '새 기기 발급 중 오류가 발생했습니다.' });
+  }
+});
+
+/**
+ * Called by the web dashboard (with Firebase ID token) to link an APK-created device to the signed-in Google account.
+ */
+app.post('/api/admin/claim', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return res.status(401).json({ error: '로그인이 필요합니다.' });
+    }
+    const decoded = await admin.auth().verifyIdToken(token);
+    const { deviceId, pairingCode } = req.body || {};
+    const authRes = await loadAuthenticatedDevice(deviceId, pairingCode);
+    if (authRes.status !== 200) {
+      return res.status(authRes.status).json({ error: authRes.error });
+    }
+    const { docRef, data, cleanId } = authRes;
+    if (data.ownerId && data.ownerId !== decoded.uid) {
+      return res.status(403).json({ error: '이미 다른 Google 계정에 연결된 기기입니다.' });
+    }
+    await docRef.update({ ownerId: decoded.uid, updatedAt: new Date().toISOString() });
+    return res.json({ ok: true, deviceId: cleanId });
+  } catch (err) {
+    console.error('Admin claim device error:', err);
+    return res.status(500).json({ error: '기기 연결 중 오류가 발생했습니다.' });
+  }
+});
+
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });

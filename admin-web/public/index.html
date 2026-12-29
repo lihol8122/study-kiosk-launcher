@@ -160,13 +160,25 @@
             <div style="font-weight:700; font-size:15px;" id="userEmailLabel"></div>
             <div class="muted" id="deviceCountLabel">연결된 기기 0대</div>
           </div>
-          <button id="btnAddDevice" class="btn btn-sm">+ 새 기기 등록</button>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button id="btnAddDevice" class="btn btn-sm">+ 새 기기 등록</button>
+            <button id="btnShowClaim" class="btn btn-outline btn-sm">🔗 기존 기기 불러오기</button>
+          </div>
         </div>
 
         <div id="newDeviceForm" class="hidden" style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px;">
           <div class="row">
             <input id="inputDeviceName" class="input" style="flex:1;" placeholder="기기 이름 (예: 학습 기기)" value="학습 기기" maxlength="40" />
             <button id="btnCreateDevice" class="btn btn-green btn-sm">생성</button>
+          </div>
+        </div>
+
+        <div id="claimDeviceForm" class="hidden" style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px;">
+          <div class="muted" style="margin-bottom:8px;">관리자 앱에서 발급한 기기 ID와 페어링 코드를 입력하면 이 계정으로 연동됩니다.</div>
+          <div class="row" style="gap:8px;">
+            <input id="inputClaimId" class="input" style="flex:1; min-width:130px;" placeholder="기기 ID (예: TARGET-XXXX)" maxlength="24" />
+            <input id="inputClaimCode" class="input" style="flex:1; min-width:120px;" placeholder="페어링 코드 (6자리)" maxlength="12" />
+            <button id="btnClaimDevice" class="btn btn-green btn-sm">불러오기</button>
           </div>
         </div>
       </div>
@@ -248,11 +260,56 @@
     btnSignOut.onclick = () => signOut(auth);
 
     const btnAddDevice = document.getElementById('btnAddDevice');
+    const btnShowClaim = document.getElementById('btnShowClaim');
     const newDeviceForm = document.getElementById('newDeviceForm');
+    const claimDeviceForm = document.getElementById('claimDeviceForm');
     const btnCreateDevice = document.getElementById('btnCreateDevice');
+    const btnClaimDevice = document.getElementById('btnClaimDevice');
     const inputDeviceName = document.getElementById('inputDeviceName');
+    const inputClaimId = document.getElementById('inputClaimId');
+    const inputClaimCode = document.getElementById('inputClaimCode');
     const devicesContainer = document.getElementById('devicesContainer');
-    btnAddDevice.onclick = () => newDeviceForm.classList.toggle('hidden');
+    btnAddDevice.onclick = () => {
+      claimDeviceForm.classList.add('hidden');
+      newDeviceForm.classList.toggle('hidden');
+    };
+    btnShowClaim.onclick = () => {
+      newDeviceForm.classList.add('hidden');
+      claimDeviceForm.classList.toggle('hidden');
+    };
+
+    btnClaimDevice.onclick = async () => {
+      const user = auth.currentUser;
+      if (!user) return;
+      clearError();
+      const deviceId = (inputClaimId.value || '').trim().toUpperCase();
+      const pairingCode = (inputClaimCode.value || '').trim().toUpperCase();
+      if (!deviceId || !pairingCode) {
+        showError('기기 ID와 페어링 코드를 모두 입력해 주세요.');
+        return;
+      }
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch('/api/admin/claim', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token,
+          },
+          body: JSON.stringify({ deviceId, pairingCode }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+          showError(json.error || '기기 불러오기에 실패했습니다.');
+          return;
+        }
+        inputClaimId.value = '';
+        inputClaimCode.value = '';
+        claimDeviceForm.classList.add('hidden');
+      } catch (err) {
+        showError('기기 불러오기 오류: ' + (err?.message || err));
+      }
+    };
 
     function randCode(len) {
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -347,7 +404,7 @@
         card.innerHTML = `
           <div class="row" style="margin-bottom:${isCollapsed ? '0' : '8px'};">
             <div style="cursor:pointer; flex:1;" data-toggle-collapse="${id}">
-              <div style="font-size:17px; font-weight:700;">${escapeHtml(data.deviceName || id)}</div>
+              <div style="font-size:17px; font-weight:700;">${escapeHtml(data.deviceName || id)} <span class="code" style="font-size:12px; font-weight:600; margin-left:4px;">${escapeHtml(id)}</span></div>
               <div class="muted">${escapeHtml(statusLine)}</div>
             </div>
             <div style="display:flex; gap:6px; align-items:center;">

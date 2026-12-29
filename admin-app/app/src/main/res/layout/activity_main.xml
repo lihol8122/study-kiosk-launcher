@@ -85,6 +85,16 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvPairInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="우측 상단 [⚙️ 연결]에서 새 기기를 발급하거나 연결하세요."
+                    android:textColor="#FCD34D"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
                     android:id="@+id/tvStatusLine"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
