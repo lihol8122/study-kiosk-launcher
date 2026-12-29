@@ -176,7 +176,7 @@
         <div id="claimDeviceForm" class="hidden" style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px;">
           <div class="muted" style="margin-bottom:8px;">관리자 앱에서 발급한 기기 ID와 페어링 코드를 입력하면 이 계정으로 연동됩니다.</div>
           <div class="row" style="gap:8px;">
-            <input id="inputClaimId" class="input" style="flex:1; min-width:130px;" placeholder="기기 ID (예: TARGET-XXXX)" maxlength="24" />
+            <input id="inputClaimId" class="input" style="flex:1; min-width:130px;" placeholder="기기 ID (예: A1B2)" maxlength="24" />
             <input id="inputClaimCode" class="input" style="flex:1; min-width:120px;" placeholder="페어링 코드 (6자리)" maxlength="12" />
             <button id="btnClaimDevice" class="btn btn-green btn-sm">불러오기</button>
           </div>
@@ -322,7 +322,7 @@
       const user = auth.currentUser;
       if (!user) return;
       const name = (inputDeviceName.value || '학습 기기').trim().slice(0, 40);
-      const deviceId = 'TARGET-' + randCode(4);
+      const deviceId = randCode(4);
       const pairingCode = randCode(6);
       try {
         await setDoc(doc(db, 'devices', deviceId), {

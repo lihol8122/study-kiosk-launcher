@@ -209,7 +209,7 @@ public class MainActivity extends Activity {
         box.setPadding(dp(20), dp(14), dp(20), dp(8));
 
         final EditText etId = new EditText(this);
-        etId.setHint("기기 ID (예: TARGET-XXXX)");
+        etId.setHint("기기 ID (예: A1B2)");
         etId.setText(prefs.getString("deviceId", ""));
         etId.setSingleLine(true);
         box.addView(etId);
@@ -258,7 +258,7 @@ public class MainActivity extends Activity {
 
         new AlertDialog.Builder(this)
                 .setTitle("➕ 새 학습 기기 발급")
-                .setMessage("새 기기 ID(TARGET-XXXX)와 페어링 코드를 바로 발급합니다.")
+                .setMessage("새 기기 ID와 페어링 코드를 바로 발급합니다.")
                 .setView(input)
                 .setPositiveButton("발급하기", (d, w) -> {
                     String name = input.getText().toString().trim();

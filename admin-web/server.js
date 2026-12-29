@@ -26,10 +26,20 @@ async function loadAuthenticatedDevice(deviceId, pairingCode) {
   if (!deviceId || !pairingCode || typeof deviceId !== 'string' || typeof pairingCode !== 'string') {
     return { status: 400, error: 'deviceId와 pairingCode가 필요합니다.' };
   }
-  const cleanId = deviceId.trim().toUpperCase();
+  let cleanId = deviceId.trim().toUpperCase();
   const cleanCode = pairingCode.trim().toUpperCase();
-  const docRef = db.collection('devices').doc(cleanId);
-  const snap = await docRef.get();
+  let docRef = db.collection('devices').doc(cleanId);
+  let snap = await docRef.get();
+  if (!snap.exists && !cleanId.startsWith('TARGET-')) {
+    const legacyId = 'TARGET-' + cleanId;
+    const legacyRef = db.collection('devices').doc(legacyId);
+    const legacySnap = await legacyRef.get();
+    if (legacySnap.exists) {
+      cleanId = legacyId;
+      docRef = legacyRef;
+      snap = legacySnap;
+    }
+  }
   if (!snap.exists) {
     return { status: 404, error: '등록되지 않은 기기 ID입니다.' };
   }
@@ -220,7 +230,7 @@ app.post('/api/admin/create', async (req, res) => {
 
     let deviceId = '';
     for (let attempt = 0; attempt < 5; attempt++) {
-      const candidate = 'TARGET-' + randCode(4);
+      const candidate = randCode(4);
       const snap = await db.collection('devices').doc(candidate).get();
       if (!snap.exists) {
         deviceId = candidate;
