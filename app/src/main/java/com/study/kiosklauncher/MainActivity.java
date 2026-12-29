@@ -870,11 +870,11 @@ public class MainActivity extends Activity {
                         loadAllowedApps();
                         if (remoteMessage != null && !remoteMessage.isEmpty()) {
                             postRemoteNotification(remoteMessage);
-                            if (isActivityVisible && !isFinishing()) {
-                                showRemoteMessageDialog(remoteMessage);
-                            } else {
-                                boolean overlayShown = showRemoteMessageOverlay(remoteMessage);
-                                if (!overlayShown) {
+                            boolean overlayShown = showRemoteMessageOverlay(remoteMessage);
+                            if (!overlayShown) {
+                                if (isActivityVisible && !isFinishing()) {
+                                    showRemoteMessageDialog(remoteMessage);
+                                } else {
                                     pendingRemoteMessage = remoteMessage;
                                     Toast.makeText(MainActivity.this, "💬 " + remoteMessage, Toast.LENGTH_LONG).show();
                                 }
