@@ -12,6 +12,7 @@ rules_version = '2';
 //   bedtimeEnd: string (optional, HH:mm, size <= 8)
 //   batteryPct: number (optional, -1..100)
 //   currentApp: string (optional, size <= 80)
+//   location: map (optional, keys: lat, lng, accuracy, updatedAt)
 //   commandNonce: number (required, >= 0)
 //   pendingCommand: string (required, size <= 200)
 //   apps: list (required, size <= 250)
@@ -43,6 +44,15 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function isValidLocation(loc) {
+      return loc is map
+        && loc.keys().hasOnly(['lat', 'lng', 'accuracy', 'updatedAt'])
+        && loc.lat is number && loc.lat >= -90 && loc.lat <= 90
+        && loc.lng is number && loc.lng >= -180 && loc.lng <= 180
+        && (!('accuracy' in loc) || (loc.accuracy is number && loc.accuracy >= 0 && loc.accuracy <= 100000))
+        && (!('updatedAt' in loc) || (loc.updatedAt is string && loc.updatedAt.size() <= 64));
+    }
+
     function isValidDevicePolicy(data) {
       return hasRequiredFields([
           'ownerId', 'deviceName', 'pairingCode', 'kioskLocked',
@@ -52,8 +62,8 @@ service cloud.firestore {
         && hasOnlyAllowedFields([
           'ownerId', 'deviceName', 'pairingCode', 'kioskLocked',
           'linkBlocked', 'bedtimeEnabled', 'bedtimeStart', 'bedtimeEnd',
-          'batteryPct', 'currentApp', 'commandNonce', 'pendingCommand',
-          'apps', 'lastSeenAt', 'updatedAt'
+          'batteryPct', 'currentApp', 'location', 'commandNonce',
+          'pendingCommand', 'apps', 'lastSeenAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && data.deviceName is string && data.deviceName.size() > 0 && data.deviceName.size() <= 80
@@ -66,6 +76,7 @@ service cloud.firestore {
         && (!('bedtimeEnd' in data) || (data.bedtimeEnd is string && data.bedtimeEnd.size() <= 8))
         && (!('batteryPct' in data) || (data.batteryPct is number && data.batteryPct >= -1 && data.batteryPct <= 100))
         && (!('currentApp' in data) || (data.currentApp is string && data.currentApp.size() <= 80))
+        && (!('location' in data) || isValidLocation(data.location))
         && data.commandNonce is number && data.commandNonce >= 0
         && data.pendingCommand is string && data.pendingCommand.size() <= 200
         && data.apps is list && data.apps.size() <= 250

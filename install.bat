@@ -57,8 +57,10 @@ if "%MODE%"=="3" (
 )
 
 echo.
-echo [4/4] 상단 타이머 팝업 권한 및 완전 잠금 설정 중...
+echo [4/4] 상단 타이머 팝업/위치 권한 및 완전 잠금 설정 중...
 adb shell appops set com.study.kiosklauncher SYSTEM_ALERT_WINDOW allow
+adb shell pm grant com.study.kiosklauncher android.permission.ACCESS_FINE_LOCATION
+adb shell pm grant com.study.kiosklauncher android.permission.ACCESS_COARSE_LOCATION
 adb shell dpm set-device-owner com.study.kiosklauncher/.KioskDeviceAdminReceiver
 goto DONE
 

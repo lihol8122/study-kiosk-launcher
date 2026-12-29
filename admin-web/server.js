@@ -45,7 +45,7 @@ async function loadAuthenticatedDevice(deviceId, pairingCode) {
  */
 app.post('/api/device/sync', async (req, res) => {
   try {
-    const { deviceId, pairingCode, installedApps, appliedNonce, batteryPct, currentApp } = req.body || {};
+    const { deviceId, pairingCode, installedApps, appliedNonce, batteryPct, currentApp, location } = req.body || {};
     const authRes = await loadAuthenticatedDevice(deviceId, pairingCode);
     if (authRes.status !== 200) {
       return res.status(authRes.status).json({ error: authRes.error });
@@ -59,6 +59,19 @@ app.post('/api/device/sync', async (req, res) => {
     }
     if (typeof currentApp === 'string') {
       updates.currentApp = currentApp.slice(0, 80);
+    }
+    if (location && typeof location === 'object'
+      && typeof location.lat === 'number' && location.lat >= -90 && location.lat <= 90
+      && typeof location.lng === 'number' && location.lng >= -180 && location.lng <= 180) {
+      const acc = (typeof location.accuracy === 'number' && location.accuracy >= 0 && location.accuracy <= 100000)
+        ? Math.round(location.accuracy)
+        : 0;
+      updates.location = {
+        lat: Number(location.lat.toFixed(6)),
+        lng: Number(location.lng.toFixed(6)),
+        accuracy: acc,
+        updatedAt: typeof location.updatedAt === 'string' ? location.updatedAt.slice(0, 64) : nowIso,
+      };
     }
 
     if (Array.isArray(installedApps)) {
@@ -138,6 +151,7 @@ app.post('/api/admin/device', async (req, res) => {
       bedtimeEnd: data.bedtimeEnd || '07:00',
       batteryPct: typeof data.batteryPct === 'number' ? data.batteryPct : -1,
       currentApp: data.currentApp || '',
+      location: data.location || null,
       lastSeenAt: data.lastSeenAt || '',
       apps: Array.isArray(data.apps) ? data.apps : [],
     });

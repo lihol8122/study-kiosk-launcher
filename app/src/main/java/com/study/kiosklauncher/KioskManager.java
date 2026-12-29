@@ -384,6 +384,13 @@ public class KioskManager {
                 dpm.setKeyguardDisabled(adminComponent, false);
                 // Ensure auto screen-off respects phone's display timeout even when plugged into USB/charger
                 dpm.setGlobalSetting(adminComponent, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "0");
+                // Auto-grant location permissions so remote location tracking works seamlessly
+                dpm.setPermissionGrantState(adminComponent, pkg,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION,
+                        DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+                dpm.setPermissionGrantState(adminComponent, pkg,
+                        android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                        DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
             } catch (Exception ignored) {
             }
 

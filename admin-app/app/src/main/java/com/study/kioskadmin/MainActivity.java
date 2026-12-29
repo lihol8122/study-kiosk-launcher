@@ -4,9 +4,11 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -31,9 +33,11 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -47,9 +51,9 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
-    private TextView tvDeviceName, tvStatusLine;
+    private TextView tvDeviceName, tvStatusLine, tvLocationLine;
     private Button btnRefresh, btnPair, btnToggleLock, btnToggleLink, btnForceHome;
-    private Button btnSendMsg, btnBedtime, btnRemotePin;
+    private Button btnSendMsg, btnBedtime, btnRemotePin, btnOpenMap, btnLocateNow;
     private EditText etSearch;
     private LinearLayout layoutAppList;
 
@@ -58,6 +62,10 @@ public class MainActivity extends Activity {
     private boolean bedtimeEnabled = false;
     private String bedtimeStart = "23:00";
     private String bedtimeEnd = "07:00";
+    private boolean hasLocation = false;
+    private double lastLat = 0;
+    private double lastLng = 0;
+    private String lastDeviceName = "학습 기기";
     private final List<JSONObject> apps = new ArrayList<>();
 
     @Override
@@ -81,6 +89,7 @@ public class MainActivity extends Activity {
     private void bindViews() {
         tvDeviceName = findViewById(R.id.tvDeviceName);
         tvStatusLine = findViewById(R.id.tvStatusLine);
+        tvLocationLine = findViewById(R.id.tvLocationLine);
         btnRefresh = findViewById(R.id.btnRefresh);
         btnPair = findViewById(R.id.btnPair);
         btnToggleLock = findViewById(R.id.btnToggleLock);
@@ -89,6 +98,8 @@ public class MainActivity extends Activity {
         btnSendMsg = findViewById(R.id.btnSendMsg);
         btnBedtime = findViewById(R.id.btnBedtime);
         btnRemotePin = findViewById(R.id.btnRemotePin);
+        btnOpenMap = findViewById(R.id.btnOpenMap);
+        btnLocateNow = findViewById(R.id.btnLocateNow);
         etSearch = findViewById(R.id.etSearch);
         layoutAppList = findViewById(R.id.layoutAppList);
     }
@@ -129,11 +140,43 @@ public class MainActivity extends Activity {
             showRemotePinDialog();
         });
 
+        btnOpenMap.setOnClickListener(v -> {
+            if (!ensurePaired()) return;
+            if (!hasLocation) {
+                Toast.makeText(this, "아직 수신된 위치 정보가 없습니다. [📍 위치 새로고침]을 눌러 주세요.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            openLocationOnMap();
+        });
+
+        btnLocateNow.setOnClickListener(v -> {
+            if (!ensurePaired()) return;
+            updatePolicy(null, "locate");
+        });
+
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { renderApps(); }
             @Override public void afterTextChanged(Editable s) {}
         });
+    }
+
+    private void openLocationOnMap() {
+        String coord = String.format(Locale.US, "%.6f,%.6f", lastLat, lastLng);
+        String label = Uri.encode(lastDeviceName);
+        try {
+            Intent geo = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("geo:" + coord + "?q=" + coord + "(" + label + ")"));
+            startActivity(geo);
+        } catch (Exception e) {
+            try {
+                Intent web = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://www.google.com/maps?q=" + coord));
+                startActivity(web);
+            } catch (Exception ex) {
+                Toast.makeText(this, "지도 앱을 열 수 없습니다.", Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     private boolean isPaired() {
@@ -278,6 +321,7 @@ public class MainActivity extends Activity {
                     int bat = res.optInt("batteryPct", -1);
                     String curApp = res.optString("currentApp", "");
                     String name = res.optString("deviceName", prefs.getString("deviceId", ""));
+                    lastDeviceName = name;
                     tvDeviceName.setText(name + (kioskLocked ? "  🔒 잠금 중" : "  🔓 해제됨"));
 
                     StringBuilder sb = new StringBuilder();
@@ -292,6 +336,25 @@ public class MainActivity extends Activity {
                     }
                     if (sb.length() == 0) sb.append("온라인 연결됨");
                     tvStatusLine.setText(sb.toString());
+
+                    JSONObject loc = res.optJSONObject("location");
+                    if (loc != null && loc.has("lat") && loc.has("lng")) {
+                        hasLocation = true;
+                        lastLat = loc.optDouble("lat", 0);
+                        lastLng = loc.optDouble("lng", 0);
+                        double acc = loc.optDouble("accuracy", 0);
+                        long upd = loc.optLong("updatedAt", 0);
+                        String timeStr = upd > 0
+                                ? new SimpleDateFormat("HH:mm", Locale.KOREA).format(new Date(upd))
+                                : "";
+                        String accStr = acc > 0 ? " (±" + Math.round(acc) + "m)" : "";
+                        String locText = String.format(Locale.US, "📍 %.5f, %.5f%s%s",
+                                lastLat, lastLng, accStr, timeStr.isEmpty() ? "" : " · " + timeStr);
+                        tvLocationLine.setText(locText);
+                    } else {
+                        hasLocation = false;
+                        tvLocationLine.setText("📍 위치 정보 없음 (기기 GPS 및 위치 권한 확인)");
+                    }
 
                     btnToggleLock.setText(kioskLocked ? "🔓 잠금 끄기" : "🔒 잠금 켜기");
                     btnToggleLock.setBackgroundColor(Color.parseColor(kioskLocked ? "#DC2626" : "#10B981"));

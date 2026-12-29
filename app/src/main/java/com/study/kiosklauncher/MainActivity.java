@@ -130,6 +130,7 @@ public class MainActivity extends Activity {
         loadAllowedApps();
         updateClock();
         if (cloudSyncManager.isConfigured()) {
+            cloudSyncManager.requestFreshLocation(false, null);
             syncWithCloud(false);
         }
         clockHandler.removeCallbacks(clockRunnable);
@@ -625,6 +626,7 @@ public class MainActivity extends Activity {
             items.add("📶 Wi-Fi 설정 열기");
             items.add("📡 NFC 설정 열기 (교통카드)");
             items.add("🖥️ 화면 설정 열기 (자동 꺼짐)");
+            items.add("📍 위치 설정 열기 (GPS)");
             items.add("🔑 관리자 PIN 번호 변경");
             items.add("⚠️ Device Owner 해제 (앱 삭제 준비)");
         } else {
@@ -634,6 +636,7 @@ public class MainActivity extends Activity {
             items.add("📶 Wi-Fi 설정 열기");
             items.add("📡 NFC 설정 열기 (교통카드)");
             items.add("🖥️ 화면 설정 열기 (자동 꺼짐)");
+            items.add("📍 위치 설정 열기 (GPS)");
             items.add("🔑 관리자 PIN 번호 변경");
         }
 
@@ -698,6 +701,12 @@ public class MainActivity extends Activity {
                                 updateBadges();
                             }
                             startActivity(new Intent(Settings.ACTION_DISPLAY_SETTINGS));
+                        } else if (selected.startsWith("📍")) {
+                            if (isOwner) {
+                                kioskManager.disableKioskMode(MainActivity.this);
+                                updateBadges();
+                            }
+                            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
                         } else if (selected.startsWith("🔑")) {
                             showChangePinDialog();
                         } else if (selected.startsWith("📋")) {
@@ -757,7 +766,8 @@ public class MainActivity extends Activity {
         cloudSyncManager.syncNow(items, currentAppLabel, kioskManager, new CloudSyncManager.SyncListener() {
             @Override
             public void onSyncSuccess(final boolean kioskLocked, final boolean linkBlocked,
-                                      final String commandNote, final String forceHomePkg) {
+                                      final String commandNote, final String forceHomePkg,
+                                      final boolean requestLocate) {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -780,6 +790,14 @@ public class MainActivity extends Activity {
                             Intent home = new Intent(MainActivity.this, MainActivity.class);
                             home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                             startActivity(home);
+                        }
+                        if (requestLocate) {
+                            cloudSyncManager.requestFreshLocation(true, new Runnable() {
+                                @Override
+                                public void run() {
+                                    syncWithCloud(false);
+                                }
+                            });
                         }
                         updateBadges();
                         loadAllowedApps();

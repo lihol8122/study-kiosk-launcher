@@ -4,7 +4,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.os.BatteryManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -15,9 +21,13 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -37,13 +47,17 @@ public class CloudSyncManager {
     }
 
     public interface SyncListener {
-        void onSyncSuccess(boolean kioskLocked, boolean linkBlocked, String commandNote, String forceHomePkg);
+        void onSyncSuccess(boolean kioskLocked, boolean linkBlocked, String commandNote, String forceHomePkg, boolean requestLocate);
         void onSyncError(String message);
     }
 
     private final Context appContext;
     private final SharedPreferences prefs;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private volatile Location latestLocation = null;
+    private long lastLocateRequestMs = 0L;
 
     public CloudSyncManager(Context context) {
         this.appContext = context.getApplicationContext();
@@ -100,6 +114,108 @@ public class CloudSyncManager {
         return -1;
     }
 
+    public void requestFreshLocation(final boolean force, final Runnable onUpdated) {
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastLocateRequestMs) < 180_000L) {
+            return;
+        }
+        lastLocateRequestMs = now;
+
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final LocationManager lm = (LocationManager) appContext.getSystemService(Context.LOCATION_SERVICE);
+                    if (lm == null) return;
+
+                    final LocationListener listener = new LocationListener() {
+                        @Override
+                        public void onLocationChanged(Location location) {
+                            if (location != null) {
+                                latestLocation = location;
+                                try {
+                                    lm.removeUpdates(this);
+                                } catch (Exception ignored) {
+                                }
+                                if (onUpdated != null) {
+                                    onUpdated.run();
+                                }
+                            }
+                        }
+
+                        @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+                        @Override public void onProviderEnabled(String provider) {}
+                        @Override public void onProviderDisabled(String provider) {}
+                    };
+
+                    boolean requested = false;
+                    if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                        lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f, listener, Looper.getMainLooper());
+                        requested = true;
+                    }
+                    if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, listener, Looper.getMainLooper());
+                        requested = true;
+                    }
+
+                    if (requested) {
+                        mainHandler.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    lm.removeUpdates(listener);
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }, 15_000L);
+                    }
+                } catch (SecurityException ignored) {
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private JSONObject readBestLocationJson() {
+        try {
+            Location best = latestLocation;
+            LocationManager lm = (LocationManager) appContext.getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) {
+                String[] providers = new String[]{
+                        LocationManager.GPS_PROVIDER,
+                        LocationManager.NETWORK_PROVIDER,
+                        LocationManager.PASSIVE_PROVIDER
+                };
+                for (String provider : providers) {
+                    try {
+                        Location candidate = lm.getLastKnownLocation(provider);
+                        if (candidate == null) continue;
+                        if (best == null || candidate.getTime() > best.getTime()) {
+                            best = candidate;
+                        }
+                    } catch (SecurityException ignored) {
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+
+            if (best == null) return null;
+            latestLocation = best;
+
+            SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+
+            JSONObject obj = new JSONObject();
+            obj.put("lat", best.getLatitude());
+            obj.put("lng", best.getLongitude());
+            obj.put("accuracy", best.hasAccuracy() ? Math.round(best.getAccuracy()) : 0);
+            obj.put("updatedAt", iso.format(new Date(best.getTime() > 0 ? best.getTime() : System.currentTimeMillis())));
+            return obj;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public void syncNow(final List<AppSyncItem> installedApps, final String currentAppLabel,
                         final KioskManager km, final SyncListener listener) {
         if (!isConfigured()) {
@@ -136,6 +252,10 @@ public class CloudSyncManager {
                     payload.put("appliedNonce", lastNonce);
                     payload.put("batteryPct", readBatteryPct());
                     payload.put("currentApp", currentAppLabel == null ? "" : currentAppLabel);
+                    JSONObject locJson = readBestLocationJson();
+                    if (locJson != null) {
+                        payload.put("location", locJson);
+                    }
                     payload.put("installedApps", appsArr);
 
                     URL url = new URL(getServerUrl() + "/api/device/sync");
@@ -196,7 +316,6 @@ public class CloudSyncManager {
                         km.setAllowedPackages(nextAllowed);
                     }
 
-                    // Sync bedtime schedule
                     km.setBedtimeConfig(
                             res.optBoolean("bedtimeEnabled", false),
                             res.optString("bedtimeStart", "23:00"),
@@ -206,6 +325,7 @@ public class CloudSyncManager {
                     String cmd = res.optString("pendingCommand", "");
                     String commandNote = "";
                     String forceHome = null;
+                    boolean requestLocate = false;
                     if (serverNonce > lastNonce && !cmd.isEmpty()) {
                         if (cmd.startsWith("extend:")) {
                             String[] parts = cmd.split(":");
@@ -225,6 +345,8 @@ public class CloudSyncManager {
                         } else if (cmd.equals("home")) {
                             forceHome = "home";
                             commandNote = "원격 명령으로 런처로 복귀했습니다.";
+                        } else if (cmd.equals("locate")) {
+                            requestLocate = true;
                         } else if (cmd.startsWith("setpin:")) {
                             String newPin = cmd.substring("setpin:".length()).trim();
                             if (newPin.length() >= 4) {
@@ -240,7 +362,7 @@ public class CloudSyncManager {
                     km.setLinkBlockingEnabled(linkBlocked);
 
                     if (listener != null) {
-                        listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote, forceHome);
+                        listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote, forceHome, requestLocate);
                     }
                 } catch (Exception e) {
                     if (listener != null) {

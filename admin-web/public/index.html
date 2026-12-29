@@ -302,6 +302,7 @@
 
     const searchQueries = {};
     const allowedOnlyFilter = {};
+    const openMaps = {};
     const collapsedDevices = (() => {
       try { return JSON.parse(localStorage.getItem('collapsedDevices') || '{}'); }
       catch { return {}; }
@@ -390,6 +391,39 @@
               <button class="btn btn-outline btn-sm" data-save-bed="${id}">저장</button>
               <button class="btn btn-outline btn-sm" data-change-pin="${id}">🔑 원격 PIN 변경</button>
             </div>
+          </div>
+
+          <!-- Device Location -->
+          <div class="sub-box">
+            <div class="row" style="gap:8px;">
+              <div>
+                <div style="font-size:13px; font-weight:700;">📍 기기 위치</div>
+                <div class="muted">${
+                  data.location && typeof data.location.lat === 'number' && typeof data.location.lng === 'number'
+                    ? `${data.location.lat.toFixed(5)}, ${data.location.lng.toFixed(5)}${data.location.accuracy ? ` (오차 약 ${data.location.accuracy}m)` : ''}${data.location.updatedAt ? ` · ${escapeHtml(new Date(data.location.updatedAt).toLocaleString('ko-KR'))}` : ''}`
+                    : '아직 수집된 위치 정보가 없습니다 (폰에서 위치 기능 켜짐 확인)'
+                }</div>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <button class="btn btn-sm" data-cmd="${id}|locate">📍 위치 새로고침</button>
+                ${data.location && typeof data.location.lat === 'number' ? `
+                  <button class="btn btn-outline btn-sm" data-toggle-map="${id}">${openMaps[id] ? '지도 접기' : '🗺️ 지도 보기'}</button>
+                  <a class="btn btn-outline btn-sm" style="text-decoration:none;" target="_blank" rel="noopener noreferrer" href="https://map.naver.com/p/search/${data.location.lat},${data.location.lng}">네이버 지도 ↗</a>
+                  <a class="btn btn-outline btn-sm" style="text-decoration:none;" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps?q=${data.location.lat},${data.location.lng}">구글 지도 ↗</a>
+                ` : ''}
+              </div>
+            </div>
+            ${data.location && typeof data.location.lat === 'number' && openMaps[id] ? `
+              <div style="margin-top:10px; border-radius:8px; overflow:hidden; border:1px solid var(--border);">
+                <iframe
+                  width="100%"
+                  height="220"
+                  frameborder="0"
+                  scrolling="no"
+                  src="https://www.openstreetmap.org/export/embed.html?bbox=${data.location.lng - 0.005},${data.location.lat - 0.003},${data.location.lng + 0.005},${data.location.lat + 0.003}&layer=mapnik&marker=${data.location.lat},${data.location.lng}">
+                </iframe>
+              </div>
+            ` : ''}
           </div>
 
           <!-- App Whitelist & Usage Time -->
@@ -491,6 +525,14 @@
         };
         card.querySelector(`[data-toggle-collapse="${id}"]`).onclick = toggleCollapse;
         card.querySelector(`[data-toggle-collapse-btn="${id}"]`).onclick = toggleCollapse;
+
+        const mapBtn = card.querySelector(`[data-toggle-map="${id}"]`);
+        if (mapBtn) {
+          mapBtn.onclick = () => {
+            openMaps[id] = !openMaps[id];
+            renderDevices(docs);
+          };
+        }
 
         card.querySelector(`[data-del="${id}"]`).onclick = async () => {
           if (!confirm('이 기기를 목록에서 삭제하시겠습니까?')) return;

@@ -2,7 +2,7 @@
   "entities": {
     "DevicePolicy": {
       "title": "DevicePolicy",
-      "description": "Remote management policy and status for a Study Kiosk Launcher device",
+      "description": "Remote management policy, status, and location for a Study Kiosk Launcher device",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -29,13 +29,40 @@
           "type": "boolean",
           "description": "Whether external http/https hyperlinks are blocked"
         },
+        "bedtimeEnabled": {
+          "type": "boolean",
+          "description": "Whether bedtime lock schedule is enabled"
+        },
+        "bedtimeStart": {
+          "type": "string",
+          "description": "Bedtime start time in HH:mm",
+          "maxLength": 8
+        },
+        "bedtimeEnd": {
+          "type": "string",
+          "description": "Bedtime end time in HH:mm",
+          "maxLength": 8
+        },
+        "batteryPct": {
+          "type": "number",
+          "description": "Device battery percentage (-1 to 100)"
+        },
+        "currentApp": {
+          "type": "string",
+          "description": "Currently active app label on the device",
+          "maxLength": 80
+        },
+        "location": {
+          "type": "object",
+          "description": "Latest reported device location (lat, lng, accuracy, updatedAt)"
+        },
         "commandNonce": {
           "type": "number",
           "description": "Monotonically increasing nonce for one-shot remote commands"
         },
         "pendingCommand": {
           "type": "string",
-          "description": "One-shot command for the device (e.g. extend:pkg:5 or reset:pkg)",
+          "description": "One-shot command for the device (e.g. extend:pkg:5, reset:pkg, locate)",
           "maxLength": 200
         },
         "apps": {
