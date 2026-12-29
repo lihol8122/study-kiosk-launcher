@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
         public void run() {
             updateClock();
             if (cloudSyncManager != null && cloudSyncManager.isConfigured()) {
-                syncWithCloud(false);
+                syncWithCloud(false, false);
             }
             clockHandler.postDelayed(this, 20000);
         }
@@ -96,6 +96,7 @@ public class MainActivity extends Activity {
     private AppEntry draggedApp = null;
     private String currentAppLabel = "학습 런처 홈";
     private boolean isDarkTheme = true;
+    private boolean initialLocationSent = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -130,8 +131,16 @@ public class MainActivity extends Activity {
         loadAllowedApps();
         updateClock();
         if (cloudSyncManager.isConfigured()) {
-            cloudSyncManager.requestFreshLocation(false, null);
-            syncWithCloud(false);
+            syncWithCloud(false, false);
+            if (!initialLocationSent) {
+                initialLocationSent = true;
+                cloudSyncManager.requestFreshLocation(new Runnable() {
+                    @Override
+                    public void run() {
+                        syncWithCloud(false, true);
+                    }
+                });
+            }
         }
         clockHandler.removeCallbacks(clockRunnable);
         clockHandler.postDelayed(clockRunnable, 20000);
@@ -752,7 +761,7 @@ public class MainActivity extends Activity {
         finish();
     }
 
-    private void syncWithCloud(final boolean showToast) {
+    private void syncWithCloud(final boolean showToast, final boolean includeLocation) {
         if (!cloudSyncManager.isConfigured()) return;
         List<AppEntry> all = queryAllLaunchableApps();
         List<CloudSyncManager.AppSyncItem> items = new ArrayList<>();
@@ -763,7 +772,7 @@ public class MainActivity extends Activity {
             items.add(item);
         }
 
-        cloudSyncManager.syncNow(items, currentAppLabel, kioskManager, new CloudSyncManager.SyncListener() {
+        cloudSyncManager.syncNow(items, currentAppLabel, includeLocation, kioskManager, new CloudSyncManager.SyncListener() {
             @Override
             public void onSyncSuccess(final boolean kioskLocked, final boolean linkBlocked,
                                       final String commandNote, final String forceHomePkg,
@@ -792,10 +801,10 @@ public class MainActivity extends Activity {
                             startActivity(home);
                         }
                         if (requestLocate) {
-                            cloudSyncManager.requestFreshLocation(true, new Runnable() {
+                            cloudSyncManager.requestFreshLocation(new Runnable() {
                                 @Override
                                 public void run() {
-                                    syncWithCloud(false);
+                                    syncWithCloud(false, true);
                                 }
                             });
                         }
@@ -857,7 +866,14 @@ public class MainActivity extends Activity {
                                 etUrl.getText().toString(),
                                 etDeviceId.getText().toString(),
                                 etCode.getText().toString());
-                        syncWithCloud(true);
+                        syncWithCloud(true, false);
+                        initialLocationSent = true;
+                        cloudSyncManager.requestFreshLocation(new Runnable() {
+                            @Override
+                            public void run() {
+                                syncWithCloud(false, true);
+                            }
+                        });
                     }
                 })
                 .setNegativeButton("닫기", null);

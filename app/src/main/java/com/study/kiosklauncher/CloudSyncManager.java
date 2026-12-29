@@ -57,7 +57,6 @@ public class CloudSyncManager {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private volatile Location latestLocation = null;
-    private long lastLocateRequestMs = 0L;
 
     public CloudSyncManager(Context context) {
         this.appContext = context.getApplicationContext();
@@ -114,19 +113,29 @@ public class CloudSyncManager {
         return -1;
     }
 
-    public void requestFreshLocation(final boolean force, final Runnable onUpdated) {
-        long now = System.currentTimeMillis();
-        if (!force && (now - lastLocateRequestMs) < 180_000L) {
-            return;
-        }
-        lastLocateRequestMs = now;
-
+    public void requestFreshLocation(final Runnable onUpdated) {
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
+                final boolean[] delivered = new boolean[]{false};
+                final Runnable deliverOnce = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!delivered[0]) {
+                            delivered[0] = true;
+                            if (onUpdated != null) {
+                                onUpdated.run();
+                            }
+                        }
+                    }
+                };
+
                 try {
                     final LocationManager lm = (LocationManager) appContext.getSystemService(Context.LOCATION_SERVICE);
-                    if (lm == null) return;
+                    if (lm == null) {
+                        deliverOnce.run();
+                        return;
+                    }
 
                     final LocationListener listener = new LocationListener() {
                         @Override
@@ -137,9 +146,7 @@ public class CloudSyncManager {
                                     lm.removeUpdates(this);
                                 } catch (Exception ignored) {
                                 }
-                                if (onUpdated != null) {
-                                    onUpdated.run();
-                                }
+                                deliverOnce.run();
                             }
                         }
 
@@ -166,11 +173,16 @@ public class CloudSyncManager {
                                     lm.removeUpdates(listener);
                                 } catch (Exception ignored) {
                                 }
+                                deliverOnce.run();
                             }
-                        }, 15_000L);
+                        }, 10_000L);
+                    } else {
+                        deliverOnce.run();
                     }
                 } catch (SecurityException ignored) {
+                    deliverOnce.run();
                 } catch (Exception ignored) {
+                    deliverOnce.run();
                 }
             }
         });
@@ -217,7 +229,7 @@ public class CloudSyncManager {
     }
 
     public void syncNow(final List<AppSyncItem> installedApps, final String currentAppLabel,
-                        final KioskManager km, final SyncListener listener) {
+                        final boolean includeLocation, final KioskManager km, final SyncListener listener) {
         if (!isConfigured()) {
             if (listener != null) listener.onSyncError("원격 기기 정보가 설정되지 않았습니다.");
             return;
@@ -252,9 +264,11 @@ public class CloudSyncManager {
                     payload.put("appliedNonce", lastNonce);
                     payload.put("batteryPct", readBatteryPct());
                     payload.put("currentApp", currentAppLabel == null ? "" : currentAppLabel);
-                    JSONObject locJson = readBestLocationJson();
-                    if (locJson != null) {
-                        payload.put("location", locJson);
+                    if (includeLocation) {
+                        JSONObject locJson = readBestLocationJson();
+                        if (locJson != null) {
+                            payload.put("location", locJson);
+                        }
                     }
                     payload.put("installedApps", appsArr);
 
