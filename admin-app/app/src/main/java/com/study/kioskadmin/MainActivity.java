@@ -531,15 +531,30 @@ public class MainActivity extends Activity {
         hdr.setLayoutParams(lp);
         layoutAppList.addView(hdr);
 
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this) {
+            @Override
+            public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+                int action = ev.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN
+                        || action == android.view.MotionEvent.ACTION_MOVE) {
+                    if (getParent() != null) {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                } else if (action == android.view.MotionEvent.ACTION_UP
+                        || action == android.view.MotionEvent.ACTION_CANCEL) {
+                    if (getParent() != null) {
+                        getParent().requestDisallowInterceptTouchEvent(false);
+                    }
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+        };
         sv.setBackgroundColor(Color.parseColor("#151F30"));
-        int maxH = Math.min(dp(240), Math.max(dp(72), items.size() * dp(64)));
+        sv.setVerticalScrollBarEnabled(true);
+        sv.setScrollbarFadingEnabled(false);
+        int maxH = Math.min(dp(260), Math.max(dp(72), items.size() * dp(64)));
         sv.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, maxH));
-        sv.setOnTouchListener((v, event) -> {
-            v.getParent().requestDisallowInterceptTouchEvent(true);
-            return false;
-        });
 
         LinearLayout inner = new LinearLayout(this);
         inner.setOrientation(LinearLayout.VERTICAL);
