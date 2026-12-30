@@ -68,6 +68,12 @@ goto DONE
 echo [3/4] 런처 관리자 APK 설치 중...
 adb install -r releases\StudyKioskAdmin-v1.0.0.apk
 if errorlevel 1 (
+    echo [안내] 서명이 바뀐 새 버전입니다. 기존 관리자 앱을 삭제하고 다시 설치합니다.
+    echo        설치 후 기기 ID와 페어링 코드를 다시 입력해 주세요.
+    adb uninstall com.study.kioskadmin
+    adb install releases\StudyKioskAdmin-v1.0.0.apk
+)
+if errorlevel 1 (
     echo [오류] 관리자 APK 설치 실패.
     pause
     exit /b 1

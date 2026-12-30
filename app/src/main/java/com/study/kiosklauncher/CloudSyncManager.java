@@ -40,6 +40,8 @@ public class CloudSyncManager {
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_PAIRING_CODE = "pairing_code";
     private static final String KEY_LAST_NONCE = "last_nonce";
+    private static final String KEY_LOCAL_SEQ = "local_policy_seq";
+    private static final String KEY_PUSHED_SEQ = "local_policy_pushed_seq";
 
     public static class AppSyncItem {
         public String packageName;
@@ -91,8 +93,20 @@ public class CloudSyncManager {
                 .putString(KEY_PAIRING_CODE, pairingCode == null ? "" : pairingCode.trim().toUpperCase());
         if (!cleanId.equals(prevId)) {
             ed.remove(KEY_LAST_NONCE);
+            // Freshly paired: start from the server's policy rather than uploading earlier local edits
+            ed.putLong(KEY_PUSHED_SEQ, prefs.getLong(KEY_LOCAL_SEQ, 0L));
         }
         ed.apply();
+    }
+
+    /**
+     * Call after the on-device admin menu changes policy (allowed apps, limits, lock, link blocking).
+     * The next sync then uploads the phone's values instead of letting the server copy overwrite them.
+     */
+    public void markLocalPolicyChanged() {
+        synchronized (prefs) {
+            prefs.edit().putLong(KEY_LOCAL_SEQ, prefs.getLong(KEY_LOCAL_SEQ, 0L) + 1L).apply();
+        }
     }
 
     public void clearCredentials() {
@@ -263,9 +277,16 @@ public class CloudSyncManager {
                     }
 
                     long lastNonce = prefs.getLong(KEY_LAST_NONCE, 0L);
+                    final long sentSeq = prefs.getLong(KEY_LOCAL_SEQ, 0L);
+                    final boolean pushLocal = sentSeq != prefs.getLong(KEY_PUSHED_SEQ, 0L);
                     JSONObject payload = new JSONObject();
                     payload.put("deviceId", getDeviceId());
                     payload.put("pairingCode", getPairingCode());
+                    if (pushLocal) {
+                        payload.put("pushLocal", true);
+                        payload.put("kioskLocked", km.isKioskIntended());
+                        payload.put("linkBlocked", km.isLinkBlockingEnabled());
+                    }
                     payload.put("appliedNonce", lastNonce);
                     payload.put("batteryPct", readBatteryPct());
                     payload.put("currentApp", currentAppLabel == null ? "" : currentAppLabel);
@@ -290,25 +311,43 @@ public class CloudSyncManager {
                     }
 
                     int code = conn.getResponseCode();
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(
-                            code >= 400 ? conn.getErrorStream() : conn.getInputStream(),
-                            StandardCharsets.UTF_8));
+                    java.io.InputStream bodyStream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
                     StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        sb.append(line);
+                    if (bodyStream != null) {
+                        try (BufferedReader reader = new BufferedReader(
+                                new InputStreamReader(bodyStream, StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = reader.readLine()) != null) {
+                                sb.append(line);
+                            }
+                        }
                     }
-                    reader.close();
 
-                    JSONObject res = new JSONObject(sb.toString());
+                    JSONObject res;
+                    try {
+                        res = new JSONObject(sb.toString());
+                    } catch (Exception parseError) {
+                        if (listener != null) listener.onSyncError("동기화 실패 (" + code + ")");
+                        return;
+                    }
                     if (code != HttpURLConnection.HTTP_OK || !res.optBoolean("ok", false)) {
                         String err = res.optString("error", "동기화 실패 (" + code + ")");
                         if (listener != null) listener.onSyncError(err);
                         return;
                     }
 
+                    // If the admin menu changed something while this request was in flight, the response is
+                    // already stale: keep the local values and let the next sync push them.
+                    final boolean localChangedDuringSync;
+                    synchronized (prefs) {
+                        localChangedDuringSync = prefs.getLong(KEY_LOCAL_SEQ, 0L) != sentSeq;
+                        if (pushLocal) {
+                            prefs.edit().putLong(KEY_PUSHED_SEQ, sentSeq).apply();
+                        }
+                    }
+
                     JSONArray remoteApps = res.optJSONArray("apps");
-                    if (remoteApps != null && remoteApps.length() > 0) {
+                    if (!localChangedDuringSync && remoteApps != null && remoteApps.length() > 0) {
                         Set<String> nextAllowed = new HashSet<>();
                         for (int i = 0; i < remoteApps.length(); i++) {
                             JSONObject a = remoteApps.optJSONObject(i);
@@ -350,12 +389,20 @@ public class CloudSyncManager {
                     boolean requestLocate = false;
                     String remoteMessage = null;
                     if (serverNonce > lastNonce && !cmd.isEmpty()) {
+                        // Record the nonce first: a malformed command must never be retried on every sync
+                        // (it used to throw below and block all later policy updates).
+                        prefs.edit().putLong(KEY_LAST_NONCE, serverNonce).apply();
                         if (cmd.startsWith("extend:")) {
                             String[] parts = cmd.split(":");
                             if (parts.length == 3) {
-                                int extra = Integer.parseInt(parts[2]);
-                                km.extendAppTimeMinutes(parts[1], extra);
-                                commandNote = extra + "분 연장 적용됨";
+                                try {
+                                    int extra = Integer.parseInt(parts[2].trim());
+                                    if (extra > 0 && extra <= 1440) {
+                                        km.extendAppTimeMinutes(parts[1], extra);
+                                        commandNote = extra + "분 연장 적용됨";
+                                    }
+                                } catch (NumberFormatException ignored) {
+                                }
                             }
                         } else if (cmd.startsWith("reset:")) {
                             String[] parts = cmd.split(":");
@@ -377,12 +424,16 @@ public class CloudSyncManager {
                                 commandNote = "관리자 PIN이 원격으로 변경되었습니다.";
                             }
                         }
-                        prefs.edit().putLong(KEY_LAST_NONCE, serverNonce).apply();
                     }
 
                     boolean kioskLocked = res.optBoolean("kioskLocked", true);
                     boolean linkBlocked = res.optBoolean("linkBlocked", true);
-                    km.setLinkBlockingEnabled(linkBlocked);
+                    if (localChangedDuringSync) {
+                        kioskLocked = km.isKioskIntended();
+                        linkBlocked = km.isLinkBlockingEnabled();
+                    } else {
+                        km.setLinkBlockingEnabled(linkBlocked);
+                    }
 
                     if (listener != null) {
                         listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote, forceHome, requestLocate, remoteMessage);

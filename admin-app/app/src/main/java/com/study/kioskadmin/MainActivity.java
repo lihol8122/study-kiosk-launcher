@@ -57,6 +57,10 @@ public class MainActivity extends Activity {
     private EditText etSearch;
     private LinearLayout layoutAppList;
 
+    private static final int MAX_MESSAGE_LENGTH = 180;
+
+    /** False until the device's real settings have been fetched; toggles must not act on the defaults below. */
+    private boolean stateLoaded = false;
     private boolean kioskLocked = true;
     private boolean linkBlocked = true;
     private boolean bedtimeEnabled = false;
@@ -121,20 +125,18 @@ public class MainActivity extends Activity {
         btnPair.setOnClickListener(v -> showPairDialog());
 
         btnToggleLock.setOnClickListener(v -> {
-            if (!ensurePaired()) return;
-            kioskLocked = !kioskLocked;
-            updatePolicy(null, null);
+            if (!ensureLoaded()) return;
+            sendUpdate(fields("kioskLocked", !kioskLocked), false);
         });
 
         btnToggleLink.setOnClickListener(v -> {
-            if (!ensurePaired()) return;
-            linkBlocked = !linkBlocked;
-            updatePolicy(null, null);
+            if (!ensureLoaded()) return;
+            sendUpdate(fields("linkBlocked", !linkBlocked), false);
         });
 
         btnForceHome.setOnClickListener(v -> {
             if (!ensurePaired()) return;
-            updatePolicy(null, "home");
+            sendCommand("home");
         });
 
         btnSendMsg.setOnClickListener(v -> {
@@ -143,7 +145,7 @@ public class MainActivity extends Activity {
         });
 
         btnBedtime.setOnClickListener(v -> {
-            if (!ensurePaired()) return;
+            if (!ensureLoaded()) return;
             showBedtimeDialog();
         });
 
@@ -163,7 +165,7 @@ public class MainActivity extends Activity {
 
         btnLocateNow.setOnClickListener(v -> {
             if (!ensurePaired()) return;
-            updatePolicy(null, "locate");
+            sendCommand("locate");
         });
 
         etSearch.addTextChangedListener(new TextWatcher() {
@@ -203,6 +205,41 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    /** For actions that depend on the device's current settings (toggles, bedtime, app list). */
+    private boolean ensureLoaded() {
+        if (!ensurePaired()) return false;
+        if (!stateLoaded) {
+            Toast.makeText(this, "기기 정보를 불러오는 중입니다. 잠시 후 다시 눌러 주세요.", Toast.LENGTH_SHORT).show();
+            fetchDevice();
+            return false;
+        }
+        return true;
+    }
+
+    private String serverUrl() {
+        String url = prefs.getString("serverUrl", DEFAULT_SERVER);
+        return (url == null || url.trim().isEmpty()) ? DEFAULT_SERVER : url.trim();
+    }
+
+    private static boolean isValidHhMm(String value) {
+        return value != null && value.matches("^([01]?\\d|2[0-3]):[0-5]\\d$");
+    }
+
+    private static JSONObject fields(String key, Object value) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put(key, value);
+        } catch (Exception ignored) {
+        }
+        return obj;
+    }
+
+    private JSONArray appsAsJsonArray() {
+        JSONArray arr = new JSONArray();
+        for (JSONObject o : apps) arr.put(o);
+        return arr;
+    }
+
     private void showPairDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -222,7 +259,7 @@ public class MainActivity extends Activity {
 
         final EditText etUrl = new EditText(this);
         etUrl.setHint("서버 주소");
-        etUrl.setText(prefs.getString("serverUrl", DEFAULT_SERVER));
+        etUrl.setText(serverUrl());
         etUrl.setSingleLine(true);
         box.addView(etUrl);
 
@@ -230,11 +267,13 @@ public class MainActivity extends Activity {
                 .setTitle("학습 기기 연결")
                 .setView(box)
                 .setPositiveButton("연결 및 불러오기", (d, w) -> {
+                    String server = etUrl.getText().toString().trim().replaceAll("/+$", "");
                     prefs.edit()
                             .putString("deviceId", etId.getText().toString().trim().toUpperCase(Locale.US))
                             .putString("pairingCode", etCode.getText().toString().trim().toUpperCase(Locale.US))
-                            .putString("serverUrl", etUrl.getText().toString().trim().replaceAll("/+$", ""))
+                            .putString("serverUrl", server.isEmpty() ? DEFAULT_SERVER : server)
                             .apply();
+                    stateLoaded = false;
                     updatePairInfoLabel();
                     fetchDevice();
                 })
@@ -286,6 +325,7 @@ public class MainActivity extends Activity {
                             .putString("deviceId", newId)
                             .putString("pairingCode", newCode)
                             .apply();
+                    stateLoaded = false;
                     updatePairInfoLabel();
                     fetchDevice();
 
@@ -306,6 +346,7 @@ public class MainActivity extends Activity {
     private void showSendMessageDialog() {
         final EditText input = new EditText(this);
         input.setHint("구형폰 화면에 띄울 알림 메시지...");
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(MAX_MESSAGE_LENGTH)});
         input.setPadding(dp(20), dp(14), dp(20), dp(14));
         new AlertDialog.Builder(this)
                 .setTitle("💬 원격 알림 보내기")
@@ -313,7 +354,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("전송", (d, w) -> {
                     String msg = input.getText().toString().trim();
                     if (!msg.isEmpty()) {
-                        updatePolicy(null, "toast:" + msg);
+                        sendCommand("toast:" + msg);
                     }
                 })
                 .setNegativeButton("취소", null)
@@ -344,10 +385,20 @@ public class MainActivity extends Activity {
                 .setTitle("🌙 야간 취침 잠금 설정")
                 .setView(box)
                 .setPositiveButton("저장", (d, w) -> {
-                    bedtimeEnabled = cb.isChecked();
-                    bedtimeStart = etStart.getText().toString().trim();
-                    bedtimeEnd = etEnd.getText().toString().trim();
-                    updatePolicy(null, null);
+                    String start = etStart.getText().toString().trim();
+                    String end = etEnd.getText().toString().trim();
+                    if (!isValidHhMm(start) || !isValidHhMm(end)) {
+                        Toast.makeText(this, "시간은 HH:MM 형식(예: 23:00)으로 입력해 주세요.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    try {
+                        JSONObject changes = new JSONObject();
+                        changes.put("bedtimeEnabled", cb.isChecked());
+                        changes.put("bedtimeStart", start);
+                        changes.put("bedtimeEnd", end);
+                        sendUpdate(changes, false);
+                    } catch (Exception ignored) {
+                    }
                 })
                 .setNegativeButton("취소", null)
                 .show();
@@ -367,7 +418,7 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "4자리 이상 입력해 주세요.", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    updatePolicy(null, "setpin:" + pin);
+                    sendCommand("setpin:" + pin);
                 })
                 .setNegativeButton("취소", null)
                 .show();
@@ -386,6 +437,7 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, res.optString("error", "조회 실패"), Toast.LENGTH_LONG).show();
                         return;
                     }
+                    stateLoaded = true;
                     kioskLocked = res.optBoolean("kioskLocked", true);
                     linkBlocked = res.optBoolean("linkBlocked", true);
                     bedtimeEnabled = res.optBoolean("bedtimeEnabled", false);
@@ -417,10 +469,20 @@ public class MainActivity extends Activity {
                         lastLat = loc.optDouble("lat", 0);
                         lastLng = loc.optDouble("lng", 0);
                         double acc = loc.optDouble("accuracy", 0);
-                        long upd = loc.optLong("updatedAt", 0);
-                        String timeStr = upd > 0
-                                ? new SimpleDateFormat("HH:mm", Locale.KOREA).format(new Date(upd))
-                                : "";
+                        // updatedAt is an ISO-8601 UTC string (with or without milliseconds)
+                        String timeStr = "";
+                        String updRaw = loc.optString("updatedAt", "");
+                        if (updRaw.length() >= 19) {
+                            try {
+                                SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+                                iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                                Date updDate = iso.parse(updRaw.substring(0, 19));
+                                if (updDate != null) {
+                                    timeStr = new SimpleDateFormat("M/d HH:mm", Locale.KOREA).format(updDate);
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
                         String accStr = acc > 0 ? " (±" + Math.round(acc) + "m)" : "";
                         String locText = String.format(Locale.US, "📍 %.5f, %.5f%s%s",
                                 lastLat, lastLng, accStr, timeStr.isEmpty() ? "" : " · " + timeStr);
@@ -460,24 +522,25 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void updatePolicy(JSONArray updatedApps, String command) {
+    private void sendCommand(String command) {
+        sendUpdate(fields("command", command), true);
+    }
+
+    /**
+     * Sends only the fields that actually changed. Sending every setting on each request used to
+     * overwrite the device's real lock / bedtime settings with this screen's not-yet-loaded defaults.
+     */
+    private void sendUpdate(final JSONObject changes, final boolean isCommand) {
         executor.execute(() -> {
             try {
-                JSONObject req = new JSONObject();
+                JSONObject req = new JSONObject(changes.toString());
                 req.put("deviceId", prefs.getString("deviceId", ""));
                 req.put("pairingCode", prefs.getString("pairingCode", ""));
-                req.put("kioskLocked", kioskLocked);
-                req.put("linkBlocked", linkBlocked);
-                req.put("bedtimeEnabled", bedtimeEnabled);
-                req.put("bedtimeStart", bedtimeStart);
-                req.put("bedtimeEnd", bedtimeEnd);
-                if (updatedApps != null) req.put("apps", updatedApps);
-                if (command != null && !command.isEmpty()) req.put("command", command);
 
                 JSONObject res = postJson("/api/admin/update", req);
                 runOnUiThread(() -> {
                     if (res.optBoolean("ok", false)) {
-                        Toast.makeText(this, command != null ? "원격 명령 전송 완료!" : "설정이 저장되었습니다.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, isCommand ? "원격 명령 전송 완료!" : "설정이 저장되었습니다.", Toast.LENGTH_SHORT).show();
                         fetchDevice();
                     } else {
                         Toast.makeText(this, res.optString("error", "저장 실패"), Toast.LENGTH_LONG).show();
@@ -609,9 +672,7 @@ public class MainActivity extends Activity {
         cb.setOnCheckedChangeListener((CompoundButton buttonView, boolean isChecked) -> {
             try {
                 app.put("allowed", isChecked);
-                JSONArray arr = new JSONArray();
-                for (JSONObject o : apps) arr.put(o);
-                updatePolicy(arr, null);
+                sendUpdate(fields("apps", appsAsJsonArray()), false);
             } catch (Exception ignored) {
             }
         });
@@ -662,14 +723,12 @@ public class MainActivity extends Activity {
                         app.put("sessionLimitMin", Math.max(0, parseIntSafe(etSession.getText().toString())));
                         app.put("dailyLimitMin", Math.max(0, parseIntSafe(etDaily.getText().toString())));
                         app.put("bgAudio", cbBg.isChecked());
-                        JSONArray arr = new JSONArray();
-                        for (JSONObject o : apps) arr.put(o);
-                        updatePolicy(arr, null);
+                        sendUpdate(fields("apps", appsAsJsonArray()), false);
                     } catch (Exception ignored) {
                     }
                 })
-                .setNeutralButton("+10분 연장", (d, w) -> updatePolicy(null, "extend:" + pkg + ":10"))
-                .setNegativeButton("시간 초기화", (d, w) -> updatePolicy(null, "reset:" + pkg))
+                .setNeutralButton("+10분 연장", (d, w) -> sendCommand("extend:" + pkg + ":10"))
+                .setNegativeButton("시간 초기화", (d, w) -> sendCommand("reset:" + pkg))
                 .show();
     }
 
@@ -687,26 +746,35 @@ public class MainActivity extends Activity {
     }
 
     private JSONObject postJson(String path, JSONObject body) throws Exception {
-        String base = prefs.getString("serverUrl", DEFAULT_SERVER);
-        URL url = new URL(base + path);
+        URL url = new URL(serverUrl() + path);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            java.io.InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            StringBuilder sb = new StringBuilder();
+            if (stream != null) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
+            }
+            try {
+                return new JSONObject(sb.toString());
+            } catch (Exception parseError) {
+                // Non-JSON answer (proxy error page, wrong server address...)
+                throw new java.io.IOException("서버 응답을 해석할 수 없습니다 (HTTP " + code + ")");
+            }
+        } finally {
+            conn.disconnect();
         }
-        int code = conn.getResponseCode();
-        BufferedReader br = new BufferedReader(new InputStreamReader(
-                code >= 400 ? conn.getErrorStream() : conn.getInputStream(), StandardCharsets.UTF_8));
-        StringBuilder sb = new StringBuilder();
-        String line;
-        while ((line = br.readLine()) != null) sb.append(line);
-        br.close();
-        conn.disconnect();
-        return new JSONObject(sb.toString());
     }
 
     private int dp(int v) {

@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const admin = require('firebase-admin');
 
 const firebaseConfig = JSON.parse(
@@ -15,6 +16,8 @@ const { getFirestore } = require('firebase-admin/firestore');
 const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const app = express();
+// Cloud Run sits behind exactly one Google front-end proxy; needed for a real req.ip.
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -22,12 +25,88 @@ app.get('/api/config', (req, res) => {
   res.json(firebaseConfig);
 });
 
-async function loadAuthenticatedDevice(deviceId, pairingCode) {
+const DEVICE_ID_RE = /^[A-Z0-9-]{4,32}$/;
+const PAIRING_CODE_RE = /^[A-Z0-9]{4,16}$/;
+const PACKAGE_NAME_RE = /^[A-Za-z0-9._]{1,255}$/;
+const HHMM_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const MAX_APPS = 250;
+
+// ---- Pairing-code brute-force throttle (in-memory, per instance) ----
+const MAX_AUTH_FAILURES = 10;
+const AUTH_FAILURE_WINDOW_MS = 10 * 60 * 1000;
+// Keyed by client IP + device ID: a stale device that keeps syncing with a dead code
+// must not lock the rest of the household (same NAT IP) out of their other devices.
+const authFailures = new Map(); // "ip|deviceId" -> { count, resetAt }
+
+function isAuthBlocked(key) {
+  const rec = authFailures.get(key);
+  if (!rec) return false;
+  if (Date.now() > rec.resetAt) {
+    authFailures.delete(key);
+    return false;
+  }
+  return rec.count >= MAX_AUTH_FAILURES;
+}
+
+function recordAuthFailure(key) {
+  const now = Date.now();
+  const rec = authFailures.get(key);
+  if (!rec || now > rec.resetAt) {
+    authFailures.set(key, { count: 1, resetAt: now + AUTH_FAILURE_WINDOW_MS });
+  } else {
+    rec.count += 1;
+  }
+  if (authFailures.size > 10000) {
+    for (const [key, value] of authFailures) {
+      if (now > value.resetAt) authFailures.delete(key);
+    }
+  }
+}
+
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+/** Normalises one app entry so nothing malformed (or script-bearing) reaches Firestore / the dashboard. */
+function sanitizeApp(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const packageName = typeof raw.packageName === 'string' ? raw.packageName : '';
+  if (!PACKAGE_NAME_RE.test(packageName)) return null;
+  const label = (typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : packageName).slice(0, 80);
+  return {
+    packageName,
+    label,
+    allowed: Boolean(raw.allowed),
+    sessionLimitMin: clampInt(raw.sessionLimitMin, 0, 1440, 0),
+    dailyLimitMin: clampInt(raw.dailyLimitMin, 0, 1440, 0),
+    bgAudio: Boolean(raw.bgAudio),
+    remainingSec: clampInt(raw.remainingSec, -1, 86400, -1),
+    usedSec: clampInt(raw.usedSec, 0, 86400, 0),
+  };
+}
+
+async function loadAuthenticatedDevice(req) {
+  const { deviceId, pairingCode } = req.body || {};
   if (!deviceId || !pairingCode || typeof deviceId !== 'string' || typeof pairingCode !== 'string') {
     return { status: 400, error: 'deviceId와 pairingCode가 필요합니다.' };
   }
   let cleanId = deviceId.trim().toUpperCase();
   const cleanCode = pairingCode.trim().toUpperCase();
+  if (!DEVICE_ID_RE.test(cleanId) || !PAIRING_CODE_RE.test(cleanCode)) {
+    return { status: 400, error: '기기 ID 또는 페어링 코드 형식이 올바르지 않습니다.' };
+  }
+  const throttleKey = (req.ip || 'unknown') + '|' + cleanId;
+  if (isAuthBlocked(throttleKey)) {
+    return { status: 429, error: '인증 실패가 너무 많습니다. 잠시 후 다시 시도해 주세요.' };
+  }
   let docRef = db.collection('devices').doc(cleanId);
   let snap = await docRef.get();
   if (!snap.exists && !cleanId.startsWith('TARGET-')) {
@@ -41,10 +120,12 @@ async function loadAuthenticatedDevice(deviceId, pairingCode) {
     }
   }
   if (!snap.exists) {
+    recordAuthFailure(throttleKey);
     return { status: 404, error: '등록되지 않은 기기 ID입니다.' };
   }
   const data = snap.data() || {};
-  if ((data.pairingCode || '').toUpperCase() !== cleanCode) {
+  if (!safeEqual(String(data.pairingCode || '').toUpperCase(), cleanCode)) {
+    recordAuthFailure(throttleKey);
     return { status: 403, error: '페어링 코드가 일치하지 않습니다.' };
   }
   return { status: 200, docRef, data, cleanId };
@@ -55,8 +136,10 @@ async function loadAuthenticatedDevice(deviceId, pairingCode) {
  */
 app.post('/api/device/sync', async (req, res) => {
   try {
-    const { deviceId, pairingCode, installedApps, appliedNonce, batteryPct, currentApp, location } = req.body || {};
-    const authRes = await loadAuthenticatedDevice(deviceId, pairingCode);
+    const { installedApps, appliedNonce, batteryPct, currentApp, location } = req.body || {};
+    // pushLocal: the phone's admin menu changed policy since the last sync, so its values win this round.
+    const pushLocal = req.body?.pushLocal === true;
+    const authRes = await loadAuthenticatedDevice(req);
     if (authRes.status !== 200) {
       return res.status(authRes.status).json({ error: authRes.error });
     }
@@ -95,22 +178,35 @@ app.post('/api/device/sync', async (req, res) => {
       }
 
       const merged = [];
-      for (const phoneApp of installedApps) {
-        if (!phoneApp || !phoneApp.packageName) continue;
-        const prev = existingByPkg.get(phoneApp.packageName);
+      const seen = new Set();
+      for (const rawApp of installedApps) {
+        if (merged.length >= MAX_APPS) break;
+        const phoneApp = sanitizeApp(rawApp);
+        if (!phoneApp || seen.has(phoneApp.packageName)) continue;
+        seen.add(phoneApp.packageName);
+        const prev = pushLocal ? null : sanitizeApp(existingByPkg.get(phoneApp.packageName));
+        // Policy fields come from the server copy unless the phone is pushing local changes;
+        // usage counters (remainingSec / usedSec) always come from the phone.
         merged.push({
-          packageName: String(phoneApp.packageName),
-          label: String(phoneApp.label || phoneApp.packageName),
-          allowed: prev ? Boolean(prev.allowed) : Boolean(phoneApp.allowed),
-          sessionLimitMin: prev ? Number(prev.sessionLimitMin || 0) : Number(phoneApp.sessionLimitMin || 0),
-          dailyLimitMin: prev ? Number(prev.dailyLimitMin || 0) : Number(phoneApp.dailyLimitMin || 0),
-          bgAudio: prev ? Boolean(prev.bgAudio) : Boolean(phoneApp.bgAudio),
-          remainingSec: typeof phoneApp.remainingSec === 'number' ? phoneApp.remainingSec : (prev ? prev.remainingSec : -1),
-          usedSec: typeof phoneApp.usedSec === 'number' ? phoneApp.usedSec : (prev ? Number(prev.usedSec || 0) : 0),
+          packageName: phoneApp.packageName,
+          label: phoneApp.label,
+          allowed: prev ? prev.allowed : phoneApp.allowed,
+          sessionLimitMin: prev ? prev.sessionLimitMin : phoneApp.sessionLimitMin,
+          dailyLimitMin: prev ? prev.dailyLimitMin : phoneApp.dailyLimitMin,
+          bgAudio: prev ? prev.bgAudio : phoneApp.bgAudio,
+          remainingSec: phoneApp.remainingSec,
+          usedSec: phoneApp.usedSec,
         });
       }
       updates.apps = merged;
     }
+
+    if (pushLocal) {
+      if (typeof req.body.kioskLocked === 'boolean') updates.kioskLocked = req.body.kioskLocked;
+      if (typeof req.body.linkBlocked === 'boolean') updates.linkBlocked = req.body.linkBlocked;
+      updates.updatedAt = nowIso;
+    }
+    const effective = { ...data, ...updates };
 
     let activeCommand = data.pendingCommand || '';
     const currentNonce = Number(data.commandNonce || 0);
@@ -123,9 +219,10 @@ app.post('/api/device/sync', async (req, res) => {
 
     return res.json({
       ok: true,
+      localApplied: pushLocal,
       deviceName: data.deviceName || cleanId,
-      kioskLocked: data.kioskLocked !== false,
-      linkBlocked: data.linkBlocked !== false,
+      kioskLocked: effective.kioskLocked !== false,
+      linkBlocked: effective.linkBlocked !== false,
       bedtimeEnabled: Boolean(data.bedtimeEnabled),
       bedtimeStart: data.bedtimeStart || '23:00',
       bedtimeEnd: data.bedtimeEnd || '07:00',
@@ -144,8 +241,7 @@ app.post('/api/device/sync', async (req, res) => {
  */
 app.post('/api/admin/device', async (req, res) => {
   try {
-    const { deviceId, pairingCode } = req.body || {};
-    const authRes = await loadAuthenticatedDevice(deviceId, pairingCode);
+    const authRes = await loadAuthenticatedDevice(req);
     if (authRes.status !== 200) {
       return res.status(authRes.status).json({ error: authRes.error });
     }
@@ -177,12 +273,11 @@ app.post('/api/admin/device', async (req, res) => {
 app.post('/api/admin/update', async (req, res) => {
   try {
     const {
-      deviceId, pairingCode,
       kioskLocked, linkBlocked,
       bedtimeEnabled, bedtimeStart, bedtimeEnd,
       apps, command,
     } = req.body || {};
-    const authRes = await loadAuthenticatedDevice(deviceId, pairingCode);
+    const authRes = await loadAuthenticatedDevice(req);
     if (authRes.status !== 200) {
       return res.status(authRes.status).json({ error: authRes.error });
     }
@@ -192,12 +287,32 @@ app.post('/api/admin/update', async (req, res) => {
     if (typeof kioskLocked === 'boolean') updates.kioskLocked = kioskLocked;
     if (typeof linkBlocked === 'boolean') updates.linkBlocked = linkBlocked;
     if (typeof bedtimeEnabled === 'boolean') updates.bedtimeEnabled = bedtimeEnabled;
-    if (typeof bedtimeStart === 'string' && bedtimeStart.length <= 8) updates.bedtimeStart = bedtimeStart;
-    if (typeof bedtimeEnd === 'string' && bedtimeEnd.length <= 8) updates.bedtimeEnd = bedtimeEnd;
-    if (Array.isArray(apps)) updates.apps = apps;
+    for (const [key, value] of [['bedtimeStart', bedtimeStart], ['bedtimeEnd', bedtimeEnd]]) {
+      if (value === undefined || value === null) continue;
+      if (typeof value !== 'string' || !HHMM_RE.test(value.trim())) {
+        return res.status(400).json({ error: '취침 시간은 HH:MM 형식(예: 23:00)으로 입력해 주세요.' });
+      }
+      updates[key] = value.trim();
+    }
+    if (Array.isArray(apps)) {
+      const cleanApps = [];
+      const seen = new Set();
+      for (const rawApp of apps) {
+        if (cleanApps.length >= MAX_APPS) break;
+        const clean = sanitizeApp(rawApp);
+        if (!clean || seen.has(clean.packageName)) continue;
+        seen.add(clean.packageName);
+        cleanApps.push(clean);
+      }
+      updates.apps = cleanApps;
+    }
 
-    if (typeof command === 'string' && command.trim().length > 0 && command.length <= 200) {
-      updates.pendingCommand = command.trim();
+    if (command !== undefined && command !== null) {
+      const cleanCommand = typeof command === 'string' ? command.trim() : '';
+      if (!cleanCommand || cleanCommand.length > 200) {
+        return res.status(400).json({ error: '명령이 비어 있거나 너무 깁니다 (최대 200자).' });
+      }
+      updates.pendingCommand = cleanCommand;
       updates.commandNonce = Number(data.commandNonce || 0) + 1;
     }
 
@@ -209,7 +324,6 @@ app.post('/api/admin/update', async (req, res) => {
   }
 });
 
-const crypto = require('crypto');
 function randCode(len) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
@@ -222,8 +336,27 @@ function randCode(len) {
 /**
  * Called by StudyKioskAdmin Android APK to issue a new TARGET-XXXX device & pairing code directly.
  */
+const MAX_CREATES_PER_HOUR = 10;
+const createCounts = new Map(); // ip -> { count, resetAt }
+
 app.post('/api/admin/create', async (req, res) => {
   try {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const rec = createCounts.get(ip);
+    if (!rec || now > rec.resetAt) {
+      createCounts.set(ip, { count: 1, resetAt: now + 60 * 60 * 1000 });
+    } else if (rec.count >= MAX_CREATES_PER_HOUR) {
+      return res.status(429).json({ error: '기기 발급 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' });
+    } else {
+      rec.count += 1;
+    }
+    if (createCounts.size > 10000) {
+      for (const [key, value] of createCounts) {
+        if (now > value.resetAt) createCounts.delete(key);
+      }
+    }
+
     const rawName = typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : '';
     const deviceName = (rawName || '학습 기기').slice(0, 40);
     const nowIso = new Date().toISOString();
@@ -277,9 +410,13 @@ app.post('/api/admin/claim', async (req, res) => {
     if (!token) {
       return res.status(401).json({ error: '로그인이 필요합니다.' });
     }
-    const decoded = await admin.auth().verifyIdToken(token);
-    const { deviceId, pairingCode } = req.body || {};
-    const authRes = await loadAuthenticatedDevice(deviceId, pairingCode);
+    let decoded;
+    try {
+      decoded = await admin.auth().verifyIdToken(token);
+    } catch (tokenErr) {
+      return res.status(401).json({ error: '로그인이 만료되었습니다. 다시 로그인해 주세요.' });
+    }
+    const authRes = await loadAuthenticatedDevice(req);
     if (authRes.status !== 200) {
       return res.status(authRes.status).json({ error: authRes.error });
     }
@@ -297,6 +434,17 @@ app.post('/api/admin/claim', async (req, res) => {
 
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// Malformed / oversized request bodies: answer in JSON instead of Express's default HTML stack trace.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err && (err.status || err.statusCode);
+  if (status && status >= 400 && status < 500) {
+    return res.status(status).json({ error: '잘못된 요청입니다.' });
+  }
+  console.error('Unhandled error:', err);
+  return res.status(500).json({ error: '서버 오류가 발생했습니다.' });
 });
 
 const port = Number(process.env.PORT || 8080);

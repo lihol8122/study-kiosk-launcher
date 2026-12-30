@@ -314,7 +314,9 @@
     function randCode(len) {
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       let out = '';
-      for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      // chars.length is 32, so a random byte maps onto it without modulo bias.
+      const bytes = crypto.getRandomValues(new Uint8Array(len));
+      for (let i = 0; i < len; i++) out += chars[bytes[i] % chars.length];
       return out;
     }
 
@@ -365,6 +367,70 @@
       catch { return {}; }
     })();
 
+    // Every device sync (~20s) triggers a snapshot and a full re-render. Keep whatever the admin
+    // is in the middle of typing (and the focused field) instead of wiping it each time.
+    const DRAFT_ATTRS = ['data-msg-input', 'data-bed-enable', 'data-bed-start', 'data-bed-end', 'data-session', 'data-daily', 'data-bgaudio'];
+    const FOCUS_ATTRS = [...DRAFT_ATTRS, 'data-search'];
+    const drafts = new Map(); // "attr=value" -> string | boolean
+
+    function fieldKeyOf(el, attrs) {
+      if (!el || !el.hasAttribute) return null;
+      for (const attr of attrs) {
+        if (el.hasAttribute(attr)) return attr + '=' + el.getAttribute(attr);
+      }
+      return null;
+    }
+
+    function findField(key) {
+      const eq = key.indexOf('=');
+      const attr = key.slice(0, eq);
+      const value = key.slice(eq + 1);
+      for (const el of devicesContainer.querySelectorAll('[' + attr + ']')) {
+        if (el.getAttribute(attr) === value) return el;
+      }
+      return null;
+    }
+
+    function rememberDraft(e) {
+      const key = fieldKeyOf(e.target, DRAFT_ATTRS);
+      if (key) drafts.set(key, e.target.type === 'checkbox' ? e.target.checked : e.target.value);
+    }
+    devicesContainer.addEventListener('input', rememberDraft);
+    devicesContainer.addEventListener('change', rememberDraft);
+
+    function captureFocus() {
+      const el = document.activeElement;
+      if (!el || !devicesContainer.contains(el)) return null;
+      const key = fieldKeyOf(el, FOCUS_ATTRS);
+      if (!key) return null;
+      let start = null;
+      let end = null;
+      try { start = el.selectionStart; end = el.selectionEnd; } catch {}
+      return { key, start, end };
+    }
+
+    function restoreDraftsAndFocus(focus) {
+      for (const [key, value] of drafts) {
+        const el = findField(key);
+        if (!el) continue;
+        if (el.type === 'checkbox') el.checked = Boolean(value);
+        else el.value = value;
+      }
+      if (!focus) return;
+      const el = findField(focus.key);
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      if (focus.start !== null && focus.start !== undefined) {
+        try { el.setSelectionRange(focus.start, focus.end); } catch {}
+      }
+    }
+
+    function normHhMm(value, fallback) {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(String(value || '').trim());
+      if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return fallback;
+      return m[1].padStart(2, '0') + ':' + m[2];
+    }
+
     function saveCollapsedDevices() {
       try { localStorage.setItem('collapsedDevices', JSON.stringify(collapsedDevices)); }
       catch {}
@@ -372,6 +438,7 @@
 
     function renderDevices(docs) {
       const savedScrollY = window.scrollY;
+      const savedFocus = captureFocus();
       document.getElementById('deviceCountLabel').textContent = `연결된 기기 ${docs.length}대`;
       devicesContainer.innerHTML = '';
 
@@ -434,7 +501,7 @@
           <!-- Remote Message & PIN Change -->
           <div class="sub-box">
             <div class="row" style="gap:8px; margin-bottom:8px;">
-              <input class="input" style="flex:1; padding:7px 10px; font-size:13px;" placeholder="학습 기기 화면에 띄울 알림 메시지..." data-msg-input="${id}" />
+              <input class="input" style="flex:1; padding:7px 10px; font-size:13px;" maxlength="180" placeholder="학습 기기 화면에 띄울 알림 메시지..." data-msg-input="${id}" />
               <button class="btn btn-sm" data-send-msg="${id}">💬 알림 보내기</button>
             </div>
             <div class="row" style="gap:8px;">
@@ -442,9 +509,9 @@
                 <input type="checkbox" ${data.bedtimeEnabled ? 'checked' : ''} data-bed-enable="${id}" />
                 🌙 야간 취침 잠금
               </label>
-              <input class="input input-sm" style="width:74px;" value="${escapeHtml(data.bedtimeStart || '23:00')}" data-bed-start="${id}" />
+              <input type="time" class="input input-sm" style="width:112px;" value="${escapeHtml(normHhMm(data.bedtimeStart, '23:00'))}" data-bed-start="${id}" />
               <span class="muted">~</span>
-              <input class="input input-sm" style="width:74px;" value="${escapeHtml(data.bedtimeEnd || '07:00')}" data-bed-end="${id}" />
+              <input type="time" class="input input-sm" style="width:112px;" value="${escapeHtml(normHhMm(data.bedtimeEnd, '07:00'))}" data-bed-end="${id}" />
               <button class="btn btn-outline btn-sm" data-save-bed="${id}">저장</button>
               <button class="btn btn-outline btn-sm" data-change-pin="${id}">🔑 원격 PIN 변경</button>
             </div>
@@ -527,6 +594,8 @@
         const renderAppRow = (appItem) => {
           const itemEl = document.createElement('div');
           itemEl.className = 'app-item';
+          // Package names are reported by the device; never trust them inside markup.
+          const pkgAttr = escapeHtml(appItem.packageName);
           const usedText = `오늘 ${formatDurationSec(Number(appItem.usedSec || 0))} 사용`;
           const remText = (appItem.dailyLimitMin > 0 && typeof appItem.remainingSec === 'number' && appItem.remainingSec >= 0)
             ? ` · 남음 ${formatDurationSec(appItem.remainingSec)}`
@@ -539,23 +608,23 @@
                 <div style="font-size:12px; color:#60a5fa; margin-top:2px;">⏱ ${usedText}${remText}</div>
               </div>
               <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-                <input type="checkbox" ${appItem.allowed ? 'checked' : ''} data-allow="${id}|${appItem.packageName}" />
+                <input type="checkbox" ${appItem.allowed ? 'checked' : ''} data-allow="${id}|${pkgAttr}" />
                 허용
               </label>
             </div>
             ${appItem.allowed ? `
               <div class="row" style="gap:8px; justify-content:flex-start;">
-                <label class="muted">1회(분): <input type="number" min="0" max="300" class="input input-sm" value="${Number(appItem.sessionLimitMin || 0)}" data-session="${id}|${appItem.packageName}" /></label>
-                <label class="muted">총(분): <input type="number" min="0" max="600" class="input input-sm" value="${Number(appItem.dailyLimitMin || 0)}" data-daily="${id}|${appItem.packageName}" /></label>
+                <label class="muted">1회(분): <input type="number" min="0" max="300" class="input input-sm" value="${Number(appItem.sessionLimitMin || 0)}" data-session="${id}|${pkgAttr}" /></label>
+                <label class="muted">총(분): <input type="number" min="0" max="600" class="input input-sm" value="${Number(appItem.dailyLimitMin || 0)}" data-daily="${id}|${pkgAttr}" /></label>
                 <label class="muted" style="display:flex; align-items:center; gap:4px; cursor:pointer;">
-                  <input type="checkbox" ${appItem.bgAudio ? 'checked' : ''} data-bgaudio="${id}|${appItem.packageName}" />
+                  <input type="checkbox" ${appItem.bgAudio ? 'checked' : ''} data-bgaudio="${id}|${pkgAttr}" />
                   🎵 백그라운드
                 </label>
-                <button class="btn btn-outline btn-sm" data-save-app="${id}|${appItem.packageName}">적용</button>
+                <button class="btn btn-outline btn-sm" data-save-app="${id}|${pkgAttr}">적용</button>
                 ${appItem.dailyLimitMin > 0 ? `
-                  <button class="btn btn-sm" data-cmd="${id}|extend:${appItem.packageName}:5">+5분</button>
-                  <button class="btn btn-sm" data-cmd="${id}|extend:${appItem.packageName}:10">+10분</button>
-                  <button class="btn btn-outline btn-sm" data-cmd="${id}|reset:${appItem.packageName}">초기화</button>
+                  <button class="btn btn-sm" data-cmd="${id}|extend:${pkgAttr}:5">+5분</button>
+                  <button class="btn btn-sm" data-cmd="${id}|extend:${pkgAttr}:10">+10분</button>
+                  <button class="btn btn-outline btn-sm" data-cmd="${id}|reset:${pkgAttr}">초기화</button>
                 ` : ''}
               </div>
             ` : ''}
@@ -608,20 +677,33 @@
           const inp = card.querySelector(`[data-msg-input="${id}"]`);
           const msg = (inp.value || '').trim();
           if (!msg) return;
+          const draftKey = 'data-msg-input=' + id;
+          drafts.delete(draftKey);
+          inp.value = '';
           try {
             await updateDoc(doc(db, 'devices', id), {
               pendingCommand: 'toast:' + msg.slice(0, 180),
               commandNonce: Number(data.commandNonce || 0) + 1,
               updatedAt: new Date().toISOString(),
             });
-            inp.value = '';
-          } catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
+          } catch (e) {
+            drafts.set(draftKey, msg);
+            const live = findField(draftKey);
+            if (live) live.value = msg;
+            handleFirestoreError(e, 'update', `devices/${id}`);
+          }
         };
 
         card.querySelector(`[data-save-bed="${id}"]`).onclick = async () => {
           const enabled = card.querySelector(`[data-bed-enable="${id}"]`).checked;
-          const start = card.querySelector(`[data-bed-start="${id}"]`).value.trim() || '23:00';
-          const end = card.querySelector(`[data-bed-end="${id}"]`).value.trim() || '07:00';
+          const start = normHhMm(card.querySelector(`[data-bed-start="${id}"]`).value, '');
+          const end = normHhMm(card.querySelector(`[data-bed-end="${id}"]`).value, '');
+          if (!start || !end) {
+            showError('취침 시간은 HH:MM 형식(예: 23:00)으로 입력해 주세요.');
+            return;
+          }
+          clearError();
+          for (const attr of ['data-bed-enable', 'data-bed-start', 'data-bed-end']) drafts.delete(attr + '=' + id);
           try {
             await updateDoc(doc(db, 'devices', id), {
               bedtimeEnabled: enabled,
@@ -657,11 +739,6 @@
         searchInput.oninput = (e) => {
           searchQueries[id] = e.target.value;
           renderDevices(docs);
-          const refocused = devicesContainer.querySelector(`[data-search="${id}"]`);
-          if (refocused) {
-            refocused.focus();
-            refocused.setSelectionRange(refocused.value.length, refocused.value.length);
-          }
         };
 
         card.querySelectorAll('[data-allow]').forEach(cb => {
@@ -675,12 +752,19 @@
 
         card.querySelectorAll('[data-save-app]').forEach(btn => {
           btn.onclick = async () => {
-            const [, pkg] = btn.getAttribute('data-save-app').split('|');
-            const sVal = Number(card.querySelector(`[data-session="${id}|${pkg}"]`).value || 0);
-            const dVal = Number(card.querySelector(`[data-daily="${id}|${pkg}"]`).value || 0);
-            const bgVal = Boolean(card.querySelector(`[data-bgaudio="${id}|${pkg}"]`).checked);
+            const rowKey = btn.getAttribute('data-save-app');
+            const [, pkg] = rowKey.split('|');
+            const row = btn.closest('.app-item');
+            const toMinutes = (v) => {
+              const n = Math.round(Number(v || 0));
+              return Number.isFinite(n) ? Math.min(1440, Math.max(0, n)) : 0;
+            };
+            const sVal = toMinutes(row.querySelector('[data-session]').value);
+            const dVal = toMinutes(row.querySelector('[data-daily]').value);
+            const bgVal = Boolean(row.querySelector('[data-bgaudio]').checked);
+            for (const attr of ['data-session', 'data-daily', 'data-bgaudio']) drafts.delete(attr + '=' + rowKey);
             const nextApps = apps.map(a => a.packageName === pkg
-              ? { ...a, sessionLimitMin: Math.max(0, sVal), dailyLimitMin: Math.max(0, dVal), bgAudio: bgVal }
+              ? { ...a, sessionLimitMin: sVal, dailyLimitMin: dVal, bgAudio: bgVal }
               : a);
             try { await updateDoc(doc(db, 'devices', id), { apps: nextApps, updatedAt: new Date().toISOString() }); }
             catch (e) { handleFirestoreError(e, 'update', `devices/${id}`); }
@@ -702,6 +786,7 @@
 
         devicesContainer.appendChild(card);
       }
+      restoreDraftsAndFocus(savedFocus);
       if (savedScrollY > 0) {
         requestAnimationFrame(() => window.scrollTo(0, savedScrollY));
       }

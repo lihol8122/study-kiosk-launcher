@@ -32,7 +32,13 @@ public class KioskManager {
     private static final String KEY_BLOCK_LINKS = "block_links_active";
     private static final String KEY_ACTIVE_PKG = "timer_active_pkg";
     private static final String KEY_ACTIVE_START_MS = "timer_active_start_ms";
+    private static final String KEY_RELOCK_PENDING = "relock_on_resume";
+    private static final String KEY_PIN_FAIL_COUNT = "pin_fail_count";
+    private static final String KEY_PIN_LOCK_UNTIL = "pin_lock_until_ms";
     private static final String DEFAULT_PIN = "1234";
+    private static final int PIN_FREE_ATTEMPTS = 5;
+    private static final long PIN_LOCK_BASE_MS = 30_000L;
+    private static final long PIN_LOCK_MAX_MS = 15 * 60_000L;
 
     private static final String[] USER_RESTRICTIONS = new String[]{
             UserManager.DISALLOW_SAFE_BOOT,
@@ -78,6 +84,23 @@ public class KioskManager {
 
     public void setKioskEnabledPref(boolean enabled) {
         prefs.edit().putBoolean(KEY_KIOSK_ACTIVE, enabled).apply();
+    }
+
+    /**
+     * Kiosk was switched off only so a system settings screen could be opened from the admin menu.
+     * It is switched back on automatically the next time the launcher comes to the foreground.
+     */
+    public boolean isRelockPending() {
+        return prefs.getBoolean(KEY_RELOCK_PENDING, false);
+    }
+
+    public void setRelockPending(boolean pending) {
+        prefs.edit().putBoolean(KEY_RELOCK_PENDING, pending).apply();
+    }
+
+    /** The lock state the admin actually wants (ignores a temporary unlock for settings). */
+    public boolean isKioskIntended() {
+        return isKioskEnabledPref() || isRelockPending();
     }
 
     public boolean isLinkBlockingEnabled() {
@@ -204,7 +227,8 @@ public class KioskManager {
     public void extendAppTimeMinutes(String pkg, int extraMinutes) {
         long current = getRemainingMs(pkg);
         if (current == Long.MAX_VALUE) return;
-        setRemainingMs(pkg, current + extraMinutes * 60_000L);
+        long extra = Math.max(-1440, Math.min(1440, extraMinutes)) * 60_000L;
+        setRemainingMs(pkg, current + extra);
     }
 
     public void resetAppTimeToday(String pkg) {
@@ -249,11 +273,11 @@ public class KioskManager {
     }
 
     public void setBedtimeConfig(boolean enabled, String start, String end) {
-        prefs.edit()
-                .putBoolean("bedtime_enabled", enabled)
-                .putString("bedtime_start", (start == null || start.isEmpty()) ? "23:00" : start)
-                .putString("bedtime_end", (end == null || end.isEmpty()) ? "07:00" : end)
-                .apply();
+        // A malformed time would silently switch the bedtime lock off, so keep the previous valid value instead.
+        SharedPreferences.Editor ed = prefs.edit().putBoolean("bedtime_enabled", enabled);
+        if (parseHhMm(start) >= 0) ed.putString("bedtime_start", start.trim());
+        if (parseHhMm(end) >= 0) ed.putString("bedtime_end", end.trim());
+        ed.apply();
     }
 
     public boolean isInBedtimeWindow() {
@@ -276,12 +300,17 @@ public class KioskManager {
     }
 
     private int parseHhMm(String hhmm) {
+        if (hhmm == null) return -1;
         String[] parts = hhmm.trim().split(":");
         if (parts.length != 2) return -1;
-        int h = Integer.parseInt(parts[0].trim());
-        int m = Integer.parseInt(parts[1].trim());
-        if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
-        return h * 60 + m;
+        try {
+            int h = Integer.parseInt(parts[0].trim());
+            int m = Integer.parseInt(parts[1].trim());
+            if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
+            return h * 60 + m;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     public void startTimedSession(String pkg) {
@@ -366,7 +395,7 @@ public class KioskManager {
     }
 
     public void enableKioskMode(Activity activity) {
-        setKioskEnabledPref(true);
+        prefs.edit().putBoolean(KEY_KIOSK_ACTIVE, true).remove(KEY_RELOCK_PENDING).apply();
         if (!isDeviceOwner()) {
             return;
         }
@@ -395,6 +424,12 @@ public class KioskManager {
                 dpm.setPermissionGrantState(adminComponent, pkg,
                         android.Manifest.permission.ACCESS_COARSE_LOCATION,
                         DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    // Android 13+: without this the remote admin message notification is silently dropped
+                    dpm.setPermissionGrantState(adminComponent, pkg,
+                            "android.permission.POST_NOTIFICATIONS",
+                            DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+                }
             } catch (Exception ignored) {
             }
 
@@ -482,8 +517,17 @@ public class KioskManager {
         }
     }
 
+    /** Switches kiosk off just long enough to use a system settings screen; see {@link #isRelockPending()}. */
+    public void disableKioskModeTemporarily(Activity activity) {
+        boolean wasIntended = isKioskIntended();
+        disableKioskMode(activity);
+        if (wasIntended) {
+            setRelockPending(true);
+        }
+    }
+
     public void disableKioskMode(Activity activity) {
-        setKioskEnabledPref(false);
+        prefs.edit().putBoolean(KEY_KIOSK_ACTIVE, false).remove(KEY_RELOCK_PENDING).apply();
         try {
             if (isInLockTaskMode()) {
                 activity.stopLockTask();
@@ -533,21 +577,60 @@ public class KioskManager {
         }
     }
 
+    public boolean isDefaultPin() {
+        return prefs.getString(KEY_PIN_HASH, null) == null;
+    }
+
+    /** Milliseconds until another PIN attempt is accepted; 0 when not locked out. */
+    public long getPinLockRemainingMs() {
+        long until = prefs.getLong(KEY_PIN_LOCK_UNTIL, 0L);
+        long remaining = until - System.currentTimeMillis();
+        if (remaining <= 0L) return 0L;
+        // Guards against the clock having been moved backwards while a lockout was running
+        return Math.min(remaining, PIN_LOCK_MAX_MS);
+    }
+
+    /**
+     * Checks the admin PIN. After {@value #PIN_FREE_ATTEMPTS} consecutive wrong attempts each further
+     * miss locks PIN entry for 30s, 1min, 2min ... up to 15min, so the PIN cannot simply be guessed.
+     */
     public boolean verifyPin(String pin) {
-        if (pin == null) return false;
+        if (pin == null || getPinLockRemainingMs() > 0L) return false;
         String storedHash = prefs.getString(KEY_PIN_HASH, null);
-        if (storedHash == null) {
-            return DEFAULT_PIN.equals(pin);
+        boolean ok = storedHash == null ? DEFAULT_PIN.equals(pin) : storedHash.equals(sha256(pin));
+        if (ok) {
+            clearPinLockout();
+            return true;
         }
-        return storedHash.equals(sha256(pin));
+        int fails = prefs.getInt(KEY_PIN_FAIL_COUNT, 0) + 1;
+        SharedPreferences.Editor ed = prefs.edit().putInt(KEY_PIN_FAIL_COUNT, fails);
+        if (fails >= PIN_FREE_ATTEMPTS) {
+            int shift = Math.min(fails - PIN_FREE_ATTEMPTS, 10);
+            long lockMs = Math.min(PIN_LOCK_MAX_MS, PIN_LOCK_BASE_MS << shift);
+            ed.putLong(KEY_PIN_LOCK_UNTIL, System.currentTimeMillis() + lockMs);
+        }
+        ed.apply();
+        return false;
+    }
+
+    private void clearPinLockout() {
+        prefs.edit().remove(KEY_PIN_FAIL_COUNT).remove(KEY_PIN_LOCK_UNTIL).apply();
     }
 
     public void setPin(String newPin) {
-        prefs.edit().putString(KEY_PIN_HASH, sha256(newPin)).apply();
+        prefs.edit()
+                .putString(KEY_PIN_HASH, sha256(newPin))
+                .remove(KEY_PIN_FAIL_COUNT)
+                .remove(KEY_PIN_LOCK_UNTIL)
+                .apply();
     }
 
     public void resetPinToDefault() {
-        prefs.edit().remove(KEY_PIN_HASH).apply();
+        prefs.edit()
+                .remove(KEY_PIN_HASH)
+                .remove(KEY_PIN_FAIL_COUNT)
+                .remove(KEY_PIN_LOCK_UNTIL)
+                .apply();
     }
 
     public String getAdbCommand() {

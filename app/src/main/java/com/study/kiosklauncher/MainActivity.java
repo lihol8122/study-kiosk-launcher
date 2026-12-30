@@ -56,7 +56,22 @@ public class MainActivity extends Activity {
     private static class AppEntry {
         String packageName;
         String label;
-        Drawable icon;
+        ResolveInfo info;
+    }
+
+    private final Map<String, Drawable> iconCache = new HashMap<>();
+
+    /** Icons are decoded only for rows that are actually shown (not for every installed app on every sync). */
+    private Drawable iconOf(AppEntry app) {
+        Drawable cached = iconCache.get(app.packageName);
+        if (cached == null && app.info != null) {
+            try {
+                cached = app.info.loadIcon(getPackageManager());
+                iconCache.put(app.packageName, cached);
+            } catch (Exception ignored) {
+            }
+        }
+        return cached;
     }
 
     private KioskManager kioskManager;
@@ -144,7 +159,8 @@ public class MainActivity extends Activity {
             currentAppLabel = "학습 런처 홈";
         }
 
-        if (kioskManager.isDeviceOwner() && kioskManager.isKioskEnabledPref()) {
+        // isKioskIntended() also covers a temporary unlock made to open a settings screen: relock on return
+        if (kioskManager.isDeviceOwner() && kioskManager.isKioskIntended()) {
             kioskManager.enableKioskMode(this);
         }
         updateBadges();
@@ -385,7 +401,7 @@ public class MainActivity extends Activity {
             entry.packageName = pkg;
             CharSequence labelCs = ri.loadLabel(pm);
             entry.label = labelCs != null ? labelCs.toString() : pkg;
-            entry.icon = ri.loadIcon(pm);
+            entry.info = ri;
             dedup.put(pkg, entry);
         }
 
@@ -489,6 +505,10 @@ public class MainActivity extends Activity {
             return;
         }
 
+        // A background-audio session of another app may still be counting: book its time before replacing it
+        TimerReceiver.cancelTimers(this);
+        kioskManager.stopTimedSessionAndDeduct();
+
         // Always start session so today's usage seconds are tracked even for unlimited apps
         kioskManager.startTimedSession(app.packageName);
         currentAppLabel = app.label;
@@ -553,7 +573,7 @@ public class MainActivity extends Activity {
             TextView tvTimer = v.findViewById(R.id.tvAppTimer);
             v.setBackgroundResource(isDarkTheme ? R.drawable.bg_app_tile : R.drawable.bg_app_tile_light);
             tvLabel.setTextColor(Color.parseColor(isDarkTheme ? "#F1F5F9" : "#0F172A"));
-            ivIcon.setImageDrawable(app.icon);
+            ivIcon.setImageDrawable(iconOf(app));
             tvLabel.setText(app.label);
 
             int dailyMin = kioskManager.getAppLimitMinutes(app.packageName);
@@ -644,10 +664,21 @@ public class MainActivity extends Activity {
         });
     }
 
+    private String pinLockMessage(long remainingMs) {
+        long sec = (remainingMs + 999L) / 1000L;
+        String wait = sec >= 60L ? ((sec + 59L) / 60L) + "분" : sec + "초";
+        return "PIN을 여러 번 틀렸습니다. " + wait + " 후 다시 시도해 주세요.";
+    }
+
     private void promptPinForAction(final Runnable onVerified) {
+        long lockedMs = kioskManager.getPinLockRemainingMs();
+        if (lockedMs > 0L) {
+            Toast.makeText(this, pinLockMessage(lockedMs), Toast.LENGTH_LONG).show();
+            return;
+        }
         final EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        input.setHint("관리자 PIN 입력 (초기값: 1234)");
+        input.setHint(kioskManager.isDefaultPin() ? "관리자 PIN 입력 (초기값: 1234)" : "관리자 PIN 입력");
         input.setPadding(dp(20), dp(14), dp(20), dp(14));
 
         new AlertDialog.Builder(this)
@@ -660,7 +691,10 @@ public class MainActivity extends Activity {
                         if (kioskManager.verifyPin(pin)) {
                             onVerified.run();
                         } else {
-                            Toast.makeText(MainActivity.this, "PIN 번호가 일치하지 않습니다.", Toast.LENGTH_SHORT).show();
+                            long nowLockedMs = kioskManager.getPinLockRemainingMs();
+                            Toast.makeText(MainActivity.this,
+                                    nowLockedMs > 0L ? pinLockMessage(nowLockedMs) : "PIN 번호가 일치하지 않습니다.",
+                                    Toast.LENGTH_LONG).show();
                         }
                     }
                 })
@@ -724,9 +758,11 @@ public class MainActivity extends Activity {
                                     Toast.makeText(MainActivity.this,
                                             "완전 잠금이 켜졌습니다.", Toast.LENGTH_SHORT).show();
                                 }
+                                cloudSyncManager.markLocalPolicyChanged();
                                 updateBadges();
                             } else {
                                 kioskManager.setKioskEnabledPref(!isLocked);
+                                cloudSyncManager.markLocalPolicyChanged();
                                 updateBadges();
                                 showAdbHelpDialog();
                             }
@@ -739,6 +775,7 @@ public class MainActivity extends Activity {
                         } else if (selected.startsWith("🚫") || selected.startsWith("🔗")) {
                             boolean next = !linkBlocked;
                             kioskManager.setLinkBlockingEnabled(next);
+                            cloudSyncManager.markLocalPolicyChanged();
                             if (isOwner) {
                                 kioskManager.applyLinkBlockingPolicy();
                             }
@@ -751,29 +788,13 @@ public class MainActivity extends Activity {
                         } else if (selected.startsWith("⌨️")) {
                             openKeyboardSettings(isOwner);
                         } else if (selected.startsWith("📶")) {
-                            if (isOwner) {
-                                kioskManager.disableKioskMode(MainActivity.this);
-                                updateBadges();
-                            }
-                            startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                            openSystemSettings(Settings.ACTION_WIFI_SETTINGS, isOwner);
                         } else if (selected.startsWith("📡")) {
-                            if (isOwner) {
-                                kioskManager.disableKioskMode(MainActivity.this);
-                                updateBadges();
-                            }
-                            startActivity(new Intent(Settings.ACTION_NFC_SETTINGS));
+                            openSystemSettings(Settings.ACTION_NFC_SETTINGS, isOwner);
                         } else if (selected.startsWith("🖥️")) {
-                            if (isOwner) {
-                                kioskManager.disableKioskMode(MainActivity.this);
-                                updateBadges();
-                            }
-                            startActivity(new Intent(Settings.ACTION_DISPLAY_SETTINGS));
+                            openSystemSettings(Settings.ACTION_DISPLAY_SETTINGS, isOwner);
                         } else if (selected.startsWith("📍")) {
-                            if (isOwner) {
-                                kioskManager.disableKioskMode(MainActivity.this);
-                                updateBadges();
-                            }
-                            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                            openSystemSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS, isOwner);
                         } else if (selected.startsWith("🔑")) {
                             showChangePinDialog();
                         } else if (selected.startsWith("📋")) {
@@ -787,9 +808,31 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /**
+     * Opens a system settings screen from the admin menu. Lock task mode would block it, so kiosk is
+     * lifted temporarily and re-applied automatically when the launcher is shown again (see onResume).
+     */
+    private void openSystemSettings(String action, boolean isOwner) {
+        if (isOwner) {
+            kioskManager.disableKioskModeTemporarily(this);
+            updateBadges();
+        }
+        try {
+            startActivity(new Intent(action));
+        } catch (Exception e) {
+            // e.g. no NFC hardware: nothing was opened, so do not leave the device unlocked
+            if (isOwner && kioskManager.isRelockPending()) {
+                kioskManager.enableKioskMode(this);
+                updateBadges();
+            }
+            Toast.makeText(this, "이 기기에서 열 수 없는 설정 화면입니다.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void exitToSystemLauncher(boolean isOwner) {
         if (isOwner) {
             kioskManager.disableKioskMode(MainActivity.this);
+            cloudSyncManager.markLocalPolicyChanged();
             updateBadges();
         }
         try {
@@ -838,7 +881,12 @@ public class MainActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        if (kioskManager.isDeviceOwner()) {
+                        if (kioskManager.isDeviceOwner() && kioskManager.isRelockPending()) {
+                            // Admin is inside a settings screen: onResume relocks. Only honour a remote unlock.
+                            if (!kioskLocked) {
+                                kioskManager.setRelockPending(false);
+                            }
+                        } else if (kioskManager.isDeviceOwner()) {
                             if (kioskLocked && !kioskManager.isKioskEnabledPref()) {
                                 kioskManager.enableKioskMode(MainActivity.this);
                             } else if (!kioskLocked && kioskManager.isKioskEnabledPref()) {
@@ -1162,6 +1210,7 @@ public class MainActivity extends Activity {
                         } else if (choice.startsWith("🎵")) {
                             kioskManager.setBgAudioCountEnabled(app.packageName, !bgAudio);
                         }
+                        cloudSyncManager.markLocalPolicyChanged();
                         kioskManager.updateLockTaskWhitelist();
                         loadAllowedApps();
                         Toast.makeText(MainActivity.this, app.label + " 시간 설정이 반영되었습니다.", Toast.LENGTH_SHORT).show();
@@ -1196,6 +1245,7 @@ public class MainActivity extends Activity {
                         } else {
                             kioskManager.setAppLimitMinutes(app.packageName, min);
                         }
+                        cloudSyncManager.markLocalPolicyChanged();
                         kioskManager.updateLockTaskWhitelist();
                         loadAllowedApps();
                         Toast.makeText(MainActivity.this,
@@ -1223,12 +1273,13 @@ public class MainActivity extends Activity {
                         String raw = input.getText().toString().trim();
                         if (raw.isEmpty()) return;
                         try {
-                            int min = Integer.parseInt(raw);
+                            int min = Math.min(1440, Integer.parseInt(raw));
                             if (isSessionLimit) {
                                 kioskManager.setSessionLimitMinutes(app.packageName, min);
                             } else {
                                 kioskManager.setAppLimitMinutes(app.packageName, min);
                             }
+                            cloudSyncManager.markLocalPolicyChanged();
                             kioskManager.updateLockTaskWhitelist();
                             loadAllowedApps();
                             Toast.makeText(MainActivity.this,
@@ -1293,6 +1344,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface d, int which) {
                         kioskManager.setAllowedPackages(selectedSet);
+                        cloudSyncManager.markLocalPolicyChanged();
                         if (kioskManager.isDeviceOwner() && kioskManager.isKioskEnabledPref()) {
                             kioskManager.enableKioskMode(MainActivity.this);
                         }
@@ -1378,7 +1430,7 @@ public class MainActivity extends Activity {
                 }
 
                 AppEntry app = filteredApps.get(position);
-                ivIcon.setImageDrawable(app.icon);
+                ivIcon.setImageDrawable(iconOf(app));
                 tvName.setText(app.label);
                 tvPkg.setText(app.packageName);
                 cb.setChecked(selectedSet.contains(app.packageName));
@@ -1446,11 +1498,7 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        if (isOwner) {
-            kioskManager.disableKioskMode(MainActivity.this);
-            updateBadges();
-        }
-        startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+        openSystemSettings(Settings.ACTION_INPUT_METHOD_SETTINGS, isOwner);
     }
 
     private void showChangePinDialog() {
@@ -1501,6 +1549,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         boolean ok = kioskManager.clearDeviceOwner(MainActivity.this);
+                        cloudSyncManager.markLocalPolicyChanged();
                         updateBadges();
                         Toast.makeText(MainActivity.this,
                                 ok ? "Device Owner가 해제되었습니다." : "해제에 실패했습니다.",
