@@ -57,14 +57,16 @@ public class TimerOverlayService extends Service {
             } else {
                 context.startService(intent);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w("TimerOverlayService", "start", "Failed to start overlay service", e);
         }
     }
 
     public static void stop(Context context) {
         try {
             context.stopService(new Intent(context, TimerOverlayService.class));
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w("TimerOverlayService", "stop", "Failed to stop overlay service", e);
         }
     }
 
@@ -156,7 +158,8 @@ public class TimerOverlayService extends Service {
             params.y = dp(8);
 
             windowManager.addView(tvOverlay, params);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w("TimerOverlayService", "showOverlayView", "Failed to add timer overlay", e);
             tvOverlay = null;
         }
     }
@@ -185,7 +188,8 @@ public class TimerOverlayService extends Service {
         if (windowManager != null && tvOverlay != null) {
             try {
                 windowManager.removeView(tvOverlay);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                KioskLogger.w("TimerOverlayService", "removeOverlayView", "Failed to remove timer overlay", e);
             }
             tvOverlay = null;
         }

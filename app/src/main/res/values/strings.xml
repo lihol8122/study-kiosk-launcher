@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">학습 런처</string>
     <string name="device_admin_description">허용된 앱만 실행하고 외부 링크를 차단하는 키오스크 런처 관리자</string>
+    <string name="default_server_url">https://study-kiosk-admin-15362103157.asia-southeast1.run.app</string>
 </resources>

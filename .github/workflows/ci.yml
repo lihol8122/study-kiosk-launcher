@@ -1,0 +1,66 @@
+name: Study Kiosk CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  admin-web-tests:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: admin-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm ci || npm install
+      - name: Run unit, integration, security rules, and PBT suites
+        env:
+          FC_SEED: '20261231'
+        run: npm test
+      - name: Audit high/critical vulnerabilities (SECURITY-10)
+        run: npm audit --audit-level=high
+
+  android-domain-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: Compile and run app/ pure Java 8 unit & PBT tests
+        env:
+          PBT_SEED: '20261231'
+        run: |
+          mkdir -p app/build-test
+          javac --release 8 -encoding UTF-8 -d app/build-test \
+            app/src/main/java/com/study/kiosklauncher/PinHasher.java \
+            app/src/main/java/com/study/kiosklauncher/TimePolicyCalculator.java \
+            app/src/main/java/com/study/kiosklauncher/RemoteCommandParser.java \
+            app/test/com/study/kiosklauncher/SimplePbt.java \
+            app/test/com/study/kiosklauncher/AppDomainUnitTest.java \
+            app/test/com/study/kiosklauncher/AppDomainPbtTest.java
+          java -cp app/build-test com.study.kiosklauncher.AppDomainUnitTest
+          java -cp app/build-test com.study.kiosklauncher.AppDomainPbtTest
+      - name: Compile and run admin-app/ pure Java 8 unit & PBT tests
+        env:
+          PBT_SEED: '20261231'
+        run: |
+          mkdir -p admin-app/build-test
+          javac --release 8 -encoding UTF-8 -d admin-app/build-test \
+            admin-app/app/src/main/java/com/study/kioskadmin/AdminInputValidator.java \
+            admin-app/test/com/study/kioskadmin/AdminInputValidatorTest.java
+          java -cp admin-app/build-test com.study.kioskadmin.AdminInputValidatorTest
+      - name: Static security checks (no swallowed exceptions, no hardcoded signing password)
+        run: |
+          ! grep -rn "catch (Exception ignored)" app/src admin-app/app/src
+          ! grep -rn "pass:android" build_apk.sh admin-app/build_apk.sh

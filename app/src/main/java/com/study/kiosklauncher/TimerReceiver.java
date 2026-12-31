@@ -64,7 +64,8 @@ public class TimerReceiver extends BroadcastReceiver {
                     if (am != null) {
                         am.killBackgroundProcesses(pkg);
                     }
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    KioskLogger.w("TimerReceiver", "onReceive", "Failed to kill background process " + pkg, e);
                 }
             }
         }
@@ -80,7 +81,8 @@ public class TimerReceiver extends BroadcastReceiver {
             am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP, 0));
             am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_STOP, 0));
             am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w("TimerReceiver", "stopAudioPlayback", "Failed to stop audio playback", e);
         }
     }
 

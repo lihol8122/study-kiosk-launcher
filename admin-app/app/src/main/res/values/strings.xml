@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">런처 관리자</string>
+    <string name="default_server_url">https://study-kiosk-admin-15362103157.asia-southeast1.run.app</string>
 </resources>

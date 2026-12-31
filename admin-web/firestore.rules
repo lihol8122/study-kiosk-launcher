@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// Collection devices (ID: TARGET-XXXX, 4-32 chars) -> fields:
+// Collection devices (ID: TARGET-XXXX or XXXX, 4-32 chars) -> fields:
 //   ownerId: string (required, immutable, == request.auth.uid, size <= 128)
 //   deviceName: string (required, size 1..80)
 //   pairingCode: string (required, immutable, size 4..16)
@@ -19,12 +19,8 @@ rules_version = '2';
 //   lastSeenAt: string (required, size <= 64)
 //   updatedAt: string (required, size <= 64)
 //
-// Access Matrix:
-// Collection devices ->
-//   get, list: owner only (resource.data.ownerId == request.auth.uid)
-//   create: authenticated owner (request.resource.data.ownerId == request.auth.uid) with schema validation
-//   update: owner only with immutable ownerId & pairingCode and schema validation
-//   delete: owner only
+// Collection rate_limits (server-only via firebase-admin) ->
+//   Client read/write explicitly denied (SECURITY-06, SECURITY-08).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -95,6 +91,10 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['ownerId', 'pairingCode'])
         && isValidDevicePolicy(request.resource.data);
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /rate_limits/{key} {
+      allow read, write: if false;
     }
 
     match /{document=**} {

@@ -33,7 +33,9 @@ import java.util.concurrent.Executors;
 
 public class CloudSyncManager {
 
-    public static final String DEFAULT_SERVER_URL = "https://study-kiosk-admin-15362103157.asia-southeast1.run.app";
+    private static final String TAG = "CloudSyncManager";
+    private static final int CONNECT_TIMEOUT_MS = 8_000;
+    private static final int READ_TIMEOUT_MS = 10_000;
 
     private static final String PREFS_NAME = "study_cloud_sync_prefs";
     private static final String KEY_SERVER_URL = "server_url";
@@ -59,15 +61,28 @@ public class CloudSyncManager {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private volatile Location latestLocation = null;
+    private volatile int consecutiveFailures = 0;
 
     public CloudSyncManager(Context context) {
         this.appContext = context.getApplicationContext();
         this.prefs = this.appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
+    public String getDefaultServerUrl() {
+        return appContext.getString(R.string.default_server_url).trim();
+    }
+
     public String getServerUrl() {
-        String u = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL);
-        return (u == null || u.trim().isEmpty()) ? DEFAULT_SERVER_URL : u.trim();
+        String defUrl = getDefaultServerUrl();
+        String u = prefs.getString(KEY_SERVER_URL, defUrl);
+        if (u == null || !TimePolicyCalculator.isAllowedServerUrl(u)) {
+            return defUrl;
+        }
+        return u.trim();
+    }
+
+    public long getNextSyncDelayMs() {
+        return TimePolicyCalculator.computeSyncBackoffMs(consecutiveFailures);
     }
 
     public String getDeviceId() {
@@ -82,21 +97,27 @@ public class CloudSyncManager {
         return !getDeviceId().isEmpty() && !getPairingCode().isEmpty();
     }
 
-    public void saveCredentials(String serverUrl, String deviceId, String pairingCode) {
+    public boolean saveCredentials(String serverUrl, String deviceId, String pairingCode) {
         String cleanUrl = (serverUrl == null || serverUrl.trim().isEmpty())
-                ? DEFAULT_SERVER_URL : serverUrl.trim().replaceAll("/+$", "");
-        String cleanId = deviceId == null ? "" : deviceId.trim().toUpperCase();
+                ? getDefaultServerUrl() : serverUrl.trim().replaceAll("/+$", "");
+        if (!TimePolicyCalculator.isAllowedServerUrl(cleanUrl)) {
+            KioskLogger.w(TAG, "saveCredentials", "Rejected non-HTTPS server URL", null);
+            return false;
+        }
+        String cleanId = deviceId == null ? "" : deviceId.trim().toUpperCase(Locale.US);
         String prevId = getDeviceId();
         SharedPreferences.Editor ed = prefs.edit()
                 .putString(KEY_SERVER_URL, cleanUrl)
                 .putString(KEY_DEVICE_ID, cleanId)
-                .putString(KEY_PAIRING_CODE, pairingCode == null ? "" : pairingCode.trim().toUpperCase());
+                .putString(KEY_PAIRING_CODE, pairingCode == null ? "" : pairingCode.trim().toUpperCase(Locale.US));
         if (!cleanId.equals(prevId)) {
             ed.remove(KEY_LAST_NONCE);
             // Freshly paired: start from the server's policy rather than uploading earlier local edits
             ed.putLong(KEY_PUSHED_SEQ, prefs.getLong(KEY_LOCAL_SEQ, 0L));
         }
         ed.apply();
+        consecutiveFailures = 0;
+        return true;
     }
 
     /**
@@ -127,7 +148,8 @@ public class CloudSyncManager {
             if (level >= 0 && scale > 0) {
                 return Math.round((level * 100f) / scale);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w(TAG, "readBatteryPct", "Failed to read battery level", e);
         }
         return -1;
     }
@@ -163,7 +185,8 @@ public class CloudSyncManager {
                                 latestLocation = location;
                                 try {
                                     lm.removeUpdates(this);
-                                } catch (Exception ignored) {
+                                } catch (Exception e) {
+                                    KioskLogger.w(TAG, "requestFreshLocation", "Failed to remove location updates", e);
                                 }
                                 deliverOnce.run();
                             }
@@ -190,7 +213,8 @@ public class CloudSyncManager {
                             public void run() {
                                 try {
                                     lm.removeUpdates(listener);
-                                } catch (Exception ignored) {
+                                } catch (Exception e) {
+                                    KioskLogger.w(TAG, "requestFreshLocation", "Failed to remove timed-out listener", e);
                                 }
                                 deliverOnce.run();
                             }
@@ -198,9 +222,11 @@ public class CloudSyncManager {
                     } else {
                         deliverOnce.run();
                     }
-                } catch (SecurityException ignored) {
+                } catch (SecurityException e) {
+                    KioskLogger.w(TAG, "requestFreshLocation", "Location permission denied", e);
                     deliverOnce.run();
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    KioskLogger.w(TAG, "requestFreshLocation", "Location request error", e);
                     deliverOnce.run();
                 }
             }
@@ -224,8 +250,10 @@ public class CloudSyncManager {
                         if (best == null || candidate.getTime() > best.getTime()) {
                             best = candidate;
                         }
-                    } catch (SecurityException ignored) {
-                    } catch (Exception ignored) {
+                    } catch (SecurityException e) {
+                        KioskLogger.w(TAG, "readBestLocationJson", "Permission denied for " + provider, e);
+                    } catch (Exception e) {
+                        KioskLogger.w(TAG, "readBestLocationJson", "Provider read failed for " + provider, e);
                     }
                 }
             }
@@ -298,11 +326,17 @@ public class CloudSyncManager {
                     }
                     payload.put("installedApps", appsArr);
 
-                    URL url = new URL(getServerUrl() + "/api/device/sync");
+                    String serverUrl = getServerUrl();
+                    if (!TimePolicyCalculator.isAllowedServerUrl(serverUrl)) {
+                        consecutiveFailures++;
+                        if (listener != null) listener.onSyncError("보안 정책상 HTTPS 서버 주소만 허용됩니다.");
+                        return;
+                    }
+                    URL url = new URL(serverUrl + "/api/device/sync");
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
-                    conn.setConnectTimeout(8000);
-                    conn.setReadTimeout(8000);
+                    conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                    conn.setReadTimeout(READ_TIMEOUT_MS);
                     conn.setDoOutput(true);
                     conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
 
@@ -327,14 +361,18 @@ public class CloudSyncManager {
                     try {
                         res = new JSONObject(sb.toString());
                     } catch (Exception parseError) {
+                        consecutiveFailures++;
+                        KioskLogger.w(TAG, "syncNow", "Failed to parse sync response HTTP " + code, parseError);
                         if (listener != null) listener.onSyncError("동기화 실패 (" + code + ")");
                         return;
                     }
                     if (code != HttpURLConnection.HTTP_OK || !res.optBoolean("ok", false)) {
+                        consecutiveFailures++;
                         String err = res.optString("error", "동기화 실패 (" + code + ")");
                         if (listener != null) listener.onSyncError(err);
                         return;
                     }
+                    consecutiveFailures = 0;
 
                     // If the admin menu changed something while this request was in flight, the response is
                     // already stale: keep the local values and let the next sync push them.
@@ -389,40 +427,35 @@ public class CloudSyncManager {
                     boolean requestLocate = false;
                     String remoteMessage = null;
                     if (serverNonce > lastNonce && !cmd.isEmpty()) {
-                        // Record the nonce first: a malformed command must never be retried on every sync
-                        // (it used to throw below and block all later policy updates).
+                        // Record the nonce first: a malformed command must never be retried on every sync.
                         prefs.edit().putLong(KEY_LAST_NONCE, serverNonce).apply();
-                        if (cmd.startsWith("extend:")) {
-                            String[] parts = cmd.split(":");
-                            if (parts.length == 3) {
-                                try {
-                                    int extra = Integer.parseInt(parts[2].trim());
-                                    if (extra > 0 && extra <= 1440) {
-                                        km.extendAppTimeMinutes(parts[1], extra);
-                                        commandNote = extra + "분 연장 적용됨";
-                                    }
-                                } catch (NumberFormatException ignored) {
-                                }
-                            }
-                        } else if (cmd.startsWith("reset:")) {
-                            String[] parts = cmd.split(":");
-                            if (parts.length == 2) {
-                                km.resetAppTimeToday(parts[1]);
+                        RemoteCommandParser.ParsedCommand parsed = RemoteCommandParser.parse(cmd);
+                        switch (parsed.type) {
+                            case EXTEND:
+                                km.extendAppTimeMinutes(parsed.packageName, parsed.minutes);
+                                commandNote = parsed.minutes + "분 연장 적용됨";
+                                break;
+                            case RESET:
+                                km.resetAppTimeToday(parsed.packageName);
                                 commandNote = "사용 시간 초기화됨";
-                            }
-                        } else if (cmd.startsWith("toast:")) {
-                            remoteMessage = cmd.substring("toast:".length()).trim();
-                        } else if (cmd.equals("home")) {
-                            forceHome = "home";
-                            commandNote = "원격 명령으로 런처로 복귀했습니다.";
-                        } else if (cmd.equals("locate")) {
-                            requestLocate = true;
-                        } else if (cmd.startsWith("setpin:")) {
-                            String newPin = cmd.substring("setpin:".length()).trim();
-                            if (newPin.length() >= 4) {
-                                km.setPin(newPin);
+                                break;
+                            case TOAST:
+                                remoteMessage = parsed.message;
+                                break;
+                            case HOME:
+                                forceHome = "home";
+                                commandNote = "원격 명령으로 런처로 복귀했습니다.";
+                                break;
+                            case LOCATE:
+                                requestLocate = true;
+                                break;
+                            case SETPIN:
+                                km.setPin(parsed.pin);
                                 commandNote = "관리자 PIN이 원격으로 변경되었습니다.";
-                            }
+                                break;
+                            default:
+                                KioskLogger.w(TAG, "syncNow", "Ignored invalid remote command", null);
+                                break;
                         }
                     }
 
@@ -439,8 +472,10 @@ public class CloudSyncManager {
                         listener.onSyncSuccess(kioskLocked, linkBlocked, commandNote, forceHome, requestLocate, remoteMessage);
                     }
                 } catch (Exception e) {
+                    consecutiveFailures++;
+                    KioskLogger.w(TAG, "syncNow", "Cloud sync failed (attempt " + consecutiveFailures + ")", e);
                     if (listener != null) {
-                        listener.onSyncError("네트워크 오류: " + e.getMessage());
+                        listener.onSyncError("네트워크 오류로 동기화에 실패했습니다.");
                     }
                 } finally {
                     if (conn != null) conn.disconnect();

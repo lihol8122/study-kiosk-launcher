@@ -1,0 +1,10 @@
+# Unit 1 Code Generation Plan (`unit-1-admin-web`)
+
+## 실행 단계 (Step ↔ Story/AC 매핑)
+- [x] Step 1: `admin-web/src/validators.js` 구현 — 입력 검증, `sanitizeApp`, `sanitizeCommand`, `sanitizeLocation`, `mergeApps`, `safeEqual` (`US-03`, `US-09`, `AC-03-2`, `AC-09-1`)
+- [x] Step 2: `admin-web/src/rate-limiter.js` 구현 — `InMemoryRateLimitStore`, `FirestoreRateLimitStore` (`US-02`, `AC-02-1`, `AC-02-2`)
+- [x] Step 3: `admin-web/src/security-middleware.js` 구현 — 보안 헤더(CSP/HSTS 등), `requestId`, 민감 정보 마스킹 JSON 로거, fail-closed 전역 오류 처리기 (`US-03`, `US-04`, `AC-03-1`, `AC-03-3`, `AC-04-3`)
+- [x] Step 4: `admin-web/src/app.js` 및 `admin-web/server.js` 구현 — DI 팩토리, `/healthz`, `/readyz`, 기존 6개 엔드포인트 호환, Graceful Shutdown (`US-02`, `US-03`, `US-04`, `US-09`, `AC-04-1`, `AC-04-2`, `AC-09-1`)
+- [x] Step 5: `admin-web/firestore.rules` 보강 — `rate_limits/{key}` 서버 전용 차단 규칙 추가 및 `devices/{deviceId}` 호환 유지 (`US-02`, `AC-02-3`)
+- [x] Step 6: `admin-web/public/index.html`, `styles.css`, `app.js` 분리 — 인라인 `<script>`/`<style>` 완전 제거 (`US-03`, `US-09`, `AC-03-1`, `AC-09-2`)
+- [x] Step 7: `admin-web/package.json` 갱신 (`fast-check` devDependency, 테스트 스크립트) 및 예시 기반 단위 테스트 + HTTP API 통합 테스트 + Firestore 규칙/정적 보안 검증 테스트 + `fast-check` PBT (`admin-web/test/`) 구현 및 실행 (`PBT-01`~`PBT-10`, `AC-09-1`)

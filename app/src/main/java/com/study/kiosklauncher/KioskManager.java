@@ -12,8 +12,6 @@ import android.os.Build;
 import android.os.UserManager;
 import android.provider.Settings;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -25,6 +23,7 @@ import java.util.Set;
 
 public class KioskManager {
 
+    private static final String TAG = "KioskManager";
     private static final String PREFS_NAME = "study_launcher_prefs";
     private static final String KEY_PIN_HASH = "admin_pin_hash";
     private static final String KEY_KIOSK_ACTIVE = "kiosk_active";
@@ -196,8 +195,7 @@ public class KioskManager {
         int dailyMin = getAppLimitMinutes(pkg);
         int sessionMin = getSessionLimitMinutes(pkg);
         long dailyMs = dailyMin > 0 ? getRemainingMs(pkg) : Long.MAX_VALUE;
-        long sessionMs = sessionMin > 0 ? sessionMin * 60_000L : Long.MAX_VALUE;
-        return Math.min(dailyMs, sessionMs);
+        return TimePolicyCalculator.computeEffectiveLaunchMs(sessionMin, dailyMin, dailyMs);
     }
 
     public long getRemainingMs(String pkg) {
@@ -275,41 +273,20 @@ public class KioskManager {
     public void setBedtimeConfig(boolean enabled, String start, String end) {
         // A malformed time would silently switch the bedtime lock off, so keep the previous valid value instead.
         SharedPreferences.Editor ed = prefs.edit().putBoolean("bedtime_enabled", enabled);
-        if (parseHhMm(start) >= 0) ed.putString("bedtime_start", start.trim());
-        if (parseHhMm(end) >= 0) ed.putString("bedtime_end", end.trim());
+        if (TimePolicyCalculator.parseHhmmToMinutes(start) >= 0) ed.putString("bedtime_start", start.trim());
+        if (TimePolicyCalculator.parseHhmmToMinutes(end) >= 0) ed.putString("bedtime_end", end.trim());
         ed.apply();
     }
 
     public boolean isInBedtimeWindow() {
         if (!isBedtimeEnabled()) return false;
         try {
-            int startMin = parseHhMm(getBedtimeStart());
-            int endMin = parseHhMm(getBedtimeEnd());
-            if (startMin < 0 || endMin < 0 || startMin == endMin) return false;
-
             java.util.Calendar cal = java.util.Calendar.getInstance();
             int nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE);
-            if (startMin < endMin) {
-                return nowMin >= startMin && nowMin < endMin;
-            } else {
-                return nowMin >= startMin || nowMin < endMin;
-            }
+            return TimePolicyCalculator.isInBedtimeWindow(true, getBedtimeStart(), getBedtimeEnd(), nowMin);
         } catch (Exception e) {
+            KioskLogger.w(TAG, "isInBedtimeWindow", "Failed to evaluate bedtime window", e);
             return false;
-        }
-    }
-
-    private int parseHhMm(String hhmm) {
-        if (hhmm == null) return -1;
-        String[] parts = hhmm.trim().split(":");
-        if (parts.length != 2) return -1;
-        try {
-            int h = Integer.parseInt(parts[0].trim());
-            int m = Integer.parseInt(parts[1].trim());
-            if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
-            return h * 60 + m;
-        } catch (NumberFormatException e) {
-            return -1;
         }
     }
 
@@ -381,7 +358,8 @@ public class KioskManager {
             }
 
             dpm.setLockTaskPackages(adminComponent, lockPackages.toArray(new String[0]));
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w(TAG, "updateLockTaskWhitelist", "Failed to update LockTask packages", e);
         }
     }
 
@@ -390,7 +368,8 @@ public class KioskManager {
         try {
             dpm.setApplicationHidden(adminComponent, pkg, true);
             dpm.setApplicationHidden(adminComponent, pkg, false);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w(TAG, "forceStopAppIfOwner", "Failed to cycle app hidden state for " + pkg, e);
         }
     }
 
@@ -430,13 +409,15 @@ public class KioskManager {
                             "android.permission.POST_NOTIFICATIONS",
                             DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                KioskLogger.w(TAG, "enableKioskMode", "Optional device policy setup failed", e);
             }
 
             for (String restriction : USER_RESTRICTIONS) {
                 try {
                     dpm.addUserRestriction(adminComponent, restriction);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    KioskLogger.w(TAG, "enableKioskMode", "Failed to add user restriction " + restriction, e);
                 }
             }
 
@@ -454,7 +435,8 @@ public class KioskManager {
             if (!isInLockTaskMode()) {
                 activity.startLockTask();
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.e(TAG, "enableKioskMode", "Failed to enable kiosk mode", e);
         }
     }
 
@@ -465,7 +447,8 @@ public class KioskManager {
 
         try {
             dpm.clearPackagePersistentPreferredActivities(adminComponent, pkg);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w(TAG, "applyLinkBlockingPolicy", "Failed to clear preferred activities", e);
         }
 
         if (isKioskEnabledPref()) {
@@ -478,7 +461,8 @@ public class KioskManager {
                         homeFilter,
                         new ComponentName(pkg, MainActivity.class.getName())
                 );
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                KioskLogger.w(TAG, "applyLinkBlockingPolicy", "Failed to set persistent home activity", e);
             }
         }
 
@@ -494,7 +478,8 @@ public class KioskManager {
                             webFilter,
                             new ComponentName(pkg, LinkBlockerActivity.class.getName())
                     );
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    KioskLogger.w(TAG, "applyLinkBlockingPolicy", "Failed to set link blocker for " + scheme, e);
                 }
             }
 
@@ -503,7 +488,8 @@ public class KioskManager {
                 if (!allowed.contains(browserPkg)) {
                     try {
                         dpm.setApplicationHidden(adminComponent, browserPkg, true);
-                    } catch (Exception ignored) {
+                    } catch (Exception e) {
+                        KioskLogger.w(TAG, "applyLinkBlockingPolicy", "Failed to hide browser " + browserPkg, e);
                     }
                 }
             }
@@ -511,7 +497,8 @@ public class KioskManager {
             for (String browserPkg : KNOWN_BROWSERS) {
                 try {
                     dpm.setApplicationHidden(adminComponent, browserPkg, false);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    KioskLogger.w(TAG, "applyLinkBlockingPolicy", "Failed to unhide browser " + browserPkg, e);
                 }
             }
         }
@@ -532,7 +519,8 @@ public class KioskManager {
             if (isInLockTaskMode()) {
                 activity.stopLockTask();
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w(TAG, "disableKioskMode", "Failed to stopLockTask", e);
         }
 
         if (!isDeviceOwner()) {
@@ -543,12 +531,14 @@ public class KioskManager {
             dpm.setStatusBarDisabled(adminComponent, false);
             try {
                 dpm.setKeyguardDisabled(adminComponent, false);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                KioskLogger.w(TAG, "disableKioskMode", "Failed to re-enable keyguard", e);
             }
             for (String restriction : USER_RESTRICTIONS) {
                 try {
                     dpm.clearUserRestriction(adminComponent, restriction);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    KioskLogger.w(TAG, "disableKioskMode", "Failed to clear restriction " + restriction, e);
                 }
             }
             dpm.clearPackagePersistentPreferredActivities(adminComponent, context.getPackageName());
@@ -557,10 +547,12 @@ public class KioskManager {
             for (String browserPkg : KNOWN_BROWSERS) {
                 try {
                     dpm.setApplicationHidden(adminComponent, browserPkg, false);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    KioskLogger.w(TAG, "disableKioskMode", "Failed to unhide browser " + browserPkg, e);
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.e(TAG, "disableKioskMode", "Failed to disable kiosk mode", e);
         }
     }
 
@@ -573,6 +565,7 @@ public class KioskManager {
             dpm.clearDeviceOwnerApp(context.getPackageName());
             return true;
         } catch (Exception e) {
+            KioskLogger.e(TAG, "clearDeviceOwner", "Failed to clear Device Owner", e);
             return false;
         }
     }
@@ -591,13 +584,24 @@ public class KioskManager {
     }
 
     /**
-     * Checks the admin PIN. After {@value #PIN_FREE_ATTEMPTS} consecutive wrong attempts each further
-     * miss locks PIN entry for 30s, 1min, 2min ... up to 15min, so the PIN cannot simply be guessed.
+     * Checks the admin PIN with PBKDF2-HMAC-SHA256 (auto-upgrading legacy unsalted SHA-256 hashes).
+     * After {@value #PIN_FREE_ATTEMPTS} consecutive wrong attempts each further miss locks PIN entry
+     * for 30s, 1min, 2min ... up to 15min.
      */
     public boolean verifyPin(String pin) {
         if (pin == null || getPinLockRemainingMs() > 0L) return false;
         String storedHash = prefs.getString(KEY_PIN_HASH, null);
-        boolean ok = storedHash == null ? DEFAULT_PIN.equals(pin) : storedHash.equals(sha256(pin));
+        boolean ok;
+        if (storedHash == null) {
+            ok = DEFAULT_PIN.equals(pin);
+        } else {
+            PinHasher.VerifyResult result = PinHasher.verifyPin(pin, storedHash);
+            ok = result.valid;
+            if (ok && result.needsUpgrade) {
+                prefs.edit().putString(KEY_PIN_HASH, PinHasher.hashPin(pin)).apply();
+                KioskLogger.i(TAG, "verifyPin", "Upgraded legacy PIN hash to PBKDF2-HMAC-SHA256");
+            }
+        }
         if (ok) {
             clearPinLockout();
             return true;
@@ -619,7 +623,7 @@ public class KioskManager {
 
     public void setPin(String newPin) {
         prefs.edit()
-                .putString(KEY_PIN_HASH, sha256(newPin))
+                .putString(KEY_PIN_HASH, PinHasher.hashPin(newPin))
                 .remove(KEY_PIN_FAIL_COUNT)
                 .remove(KEY_PIN_LOCK_UNTIL)
                 .apply();
@@ -645,22 +649,9 @@ public class KioskManager {
             if (imeId != null && imeId.contains("/")) {
                 return imeId.substring(0, imeId.indexOf('/'));
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            KioskLogger.w(TAG, "getDefaultImePackage", "Failed to query default IME", e);
         }
         return null;
-    }
-
-    private String sha256(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = md.digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : bytes) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            return input;
-        }
     }
 }

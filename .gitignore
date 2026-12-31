@@ -1,6 +1,9 @@
 build_direct/
+build-test/
 dist/
 *.keystore
 !signing/kiosklauncher.keystore
+signing/signing.env
+admin-web/node_modules/
 .idea/
 *.iml
